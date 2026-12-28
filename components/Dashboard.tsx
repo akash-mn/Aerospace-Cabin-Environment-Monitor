@@ -188,9 +188,9 @@ export default function Dashboard() {
           )}
         </section>
 
-        {config?.reader && (!config.publicRead || config.copilot) && (
+        {config?.reader && (
           <div className="aero mt-4">
-            {needsKey || (!token && config.publicRead) ? (
+            {needsKey ? (
               <form
                 className="flex flex-wrap items-center gap-3"
                 onSubmit={(e) => {
@@ -462,7 +462,7 @@ export default function Dashboard() {
             {message}
           </div>
         )}
-        {config?.archive && (config.publicRead || (!!token && !needsKey)) && (
+        {config?.archive && !!token && !needsKey && (
           <div className="aero mt-5">
             <button
               className="btn mb-3"

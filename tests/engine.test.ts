@@ -10,7 +10,7 @@ import { classify } from "../lib/forest";
 import { altitude, dew, limits, type Mode } from "../lib/types";
 import { decode } from "../lib/server/frames";
 import { pgConfig } from "../lib/server/db";
-import { validDevice, validReader } from "../lib/server/access";
+import { canRead, validDevice, validReader } from "../lib/server/access";
 import sample from "./fixture.json";
 
 const run = (mode: Mode, sec: number) =>
@@ -141,8 +141,18 @@ test("different token roles, no implicit read from device secrets", () => {
   process.env.AERO_READ_TOKEN = read;
   assert(validDevice(write, 1) && !validDevice(write, 2) && validDevice(v2, 2));
   assert(validReader(read) && !validReader(v2) && !validDevice(read, 2));
+  assert(!canRead(undefined) && !canRead(write) && !canRead(v2));
+  assert(!validDevice(undefined, 2) && !validDevice("", 2));
+  assert(!validDevice(v2.toUpperCase(), 2) && !validDevice(v2 + " ", 2));
+  delete process.env.AERO_DEVICE_TOKEN;
+  assert(!validDevice(write, 2) && validDevice(write, 1));
+  process.env.AERO_DEVICE_TOKEN = write;
+  assert(!validDevice(write, 1) && !validDevice(write, 2));
+  process.env.AERO_DEVICE_TOKEN = v2;
   process.env.AERO_READ_TOKEN = write;
-  assert(!validReader(write));
+  assert(!validReader(write) && !validDevice(write, 1));
+  process.env.AERO_READ_TOKEN = v2;
+  assert(!canRead(v2) && !validDevice(v2, 2));
 });
 
 test("dashboard preserves transmitted ESP32 fields even when recomputing would change the margin", () => {

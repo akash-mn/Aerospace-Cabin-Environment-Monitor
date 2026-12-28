@@ -7,7 +7,7 @@ The website waits for authenticated ESP32 transmissions. No browser scenario, sa
 1. Start with the [Aiven and Redis settings](#aiven-postgresql-and-redis) below. Configure the same environment for the Vercel deployment that serves the page and the sockets. A review branch leaves the production domain untouched. A preview uses its own hostname and environment. Give it separate test credentials and stores. A preview protected by interactive sign-in cannot accept the ESP32 connection. Use an authorized, reachable host and keep token checks enabled.
 2. Open the dashboard. Enter the website's `AERO_READ_TOKEN` in **Read-only token** and press **Connect**. The page waits with no gauges until a sample arrives. Never paste a write key into the browser.
 3. In an Arduino ESP32 Wokwi project, use the three files in [firmware](firmware). Set `HOST` in [sketch.ino](firmware/sketch.ino) to the exact deployed hostname without protocol or path. The checked-in value is the original production domain. For a branch preview replace it in your Wokwi copy and restart the board.
-4. Send `sensors` in the Wokwi Serial Monitor. On the next line send `v2 YOUR_DEVICE_TOKEN`, replacing only the last word with your fresh `AERO_DEVICE_TOKEN`. Use LF and 115200 baud. Expect `AUTH_OK` and then `DB ACK` or a Redis buffer message. Serial readings by themselves do not mean a connection was established.
+4. Send `sensors` in the Wokwi Serial Monitor. If the firmware token is empty, on the next line send `v2 YOUR_DEVICE_TOKEN`, replacing only the last word with your fresh `AERO_DEVICE_TOKEN`. Use LF and 115200 baud. Expect `AUTH_OK` and then `DB ACK` or a Redis buffer message. Serial readings by themselves do not mean a connection was established.
 5. Change Rear A on the board. Confirm the raw rear value and the other three independent channels on the site. Change Rear B to agree. Change the surface potentiometer and compare the dew margin with the Serial Monitor. Use P to change phase. The website displays the received phase, limits, trim command, device status and time fields.
 6. The M button cycles firmware tests. For example, `ramp` causes the ESP32 to generate a heat ramp. The website identifies these transmissions as **ESP32 test**. To follow the Wokwi DHT22 sliders again, send `sensors`. The board is virtual in both cases.
 7. Stop the board. The dashboard labels the last readings stale and pauses alarms and forecasts. If you need to change keys or hosts, restart the board before authenticating again.
@@ -50,7 +50,7 @@ Aiven PostgreSQL holds the durable archive. Redis provides live distribution acr
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ~~~
 
-Only the reader token goes in the dashboard's **Read-only token**. It stays in tab memory. The live feed starts automatically. Choose **Browse recorded runs** to review history in a separate panel. `AERO_PUBLIC_READ=false` is the default. Enabling it intentionally makes both the live feed and historical sessions public. Gemini still needs reader authentication. All readers share access to this single lab. For a multi-tenant deployment introduce per-user authorization and separate device namespaces first.
+Only the reader token goes in the dashboard's **Read-only token**. It stays in tab memory. The live feed starts automatically. Choose **Browse recorded runs** to review history in a separate panel. A matching reader key is required for both live and archived readings. Anonymous reads are disabled, including on deployments that previously set `AERO_PUBLIC_READ`. Gemini still needs reader authentication. All readers share access to this single lab. For a multi-tenant deployment introduce per-user authorization and separate device namespaces first.
 
 ## Device and hosted installation
 
@@ -58,11 +58,23 @@ Use an **Arduino ESP32** project in Wokwi. Copy `firmware/sketch.ino`, `firmware
 
 Use a public HTTPS host with verified WSS on port 443. The supplied `HOST` targets `aerospace-cabin-environment-monitor.vercel.app`. Change the hostname before compilation if deploying elsewhere. Configure the server variables, apply the migration and deploy the updated branch before connecting Wokwi. A cloud simulator cannot reach this machine's loopback server. [Vercel WebSockets](https://vercel.com/docs/functions/websockets) use the two Node function routes in this project. The code reconnects across connection limits. Keep an eye on usage and provider quotas.
 
-In the Wokwi serial monitor use 115200 baud and LF. Enter one connection command per boot. Replace TOKEN with a fresh write-only demo secret. Never share a serial monitor recording that includes credentials.
+### Device token and access control
+
+In [sketch.ino](firmware/sketch.ino) the four-probe connection has an explicit setting next to the hostname.
+
+~~~cpp
+const char* websocketToken = "";  // Use a NEW token. The old one was shared publicly.
+~~~
+
+Use a new random value for `AERO_DEVICE_TOKEN` on the exact deployment receiving telemetry. Redeploy after changing server variables. Remove the exposed key from all deployments and disable the old legacy key if unused. Only use a private, unshared sketch if inserting the same value between the quotes for automatic v2 startup. Firmware source and binaries can expose embedded credentials.
+
+For shared Wokwi projects keep the line empty. Enter `v2 YOUR_DEVICE_TOKEN` in a private Serial Monitor session instead. Authentication is the only application message sent before an exact `AUTH_OK`. A rejection clears pending data, blocks retries for that boot and leaves local monitoring running. Each reconnection needs a fresh handshake. Keys must be unique across the viewer, v2 and legacy roles. The website returns connection and storage acknowledgments to the ESP32. It never forwards other devices’ data to a writer.
+
+In the Wokwi serial monitor use 115200 baud and LF. If the compiled setting is empty, enter one connection command per boot. Replace TOKEN with a fresh write-only demo secret. Never share a serial monitor recording that includes credentials.
 
 | Command | WebSocket path | Environment variable |
 | --- | --- | --- |
-| `v2 TOKEN` | `/api/aerosense/ws` | `AERO_DEVICE_TOKEN`, with legacy token fallback only if unset |
+| `v2 TOKEN` | `/api/aerosense/ws` | `AERO_DEVICE_TOKEN` only |
 | `legacy TOKEN` | `/api/ws` | `TELEMETRY_WS_TOKEN` |
 
 `AUTH_OK` confirms authentication. `ACK 25` means sequence 25 reached PostgreSQL. `BUFFERED 25` confirms only Redis. Verify the dashboard, stop sending to test stale detection, then open Archive and inspect a stored run. A legacy sample populates only the front channel. Missing zones remain unavailable.

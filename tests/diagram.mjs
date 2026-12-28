@@ -71,7 +71,13 @@ for (const s of [
   "SPI.begin(18,19,23,SD_CS)",
 ])
   assert(ino.replace(/\s+/g, "").includes(s.replace(/\s+/g, "")));
-assert(!ino.includes("setInsecure") && !ino.includes("websocketToken"));
+assert(!ino.includes("setInsecure"));
+assert.match(
+  ino,
+  /^const char\* websocketToken = "";[ \t]*\/\//m,
+  "Never commit a device token",
+);
+assert.match(ino, /startLink\(websocketToken, false\)/);
 console.log(
   "All 45 intended connections, component IDs and firmware pin assignments checked.",
 );

@@ -10,7 +10,6 @@ const lines = [
   "TELEMETRY_WS_TOKEN=" + key(),
   "AERO_DEVICE_TOKEN=" + key(),
   "AERO_READ_TOKEN=" + key(),
-  "AERO_PUBLIC_READ=false",
   "ALERT_SIMULATIONS=false",
   "",
 ];

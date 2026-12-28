@@ -4,7 +4,21 @@
 static int checks=0;
 #define EXPECT(x) do{++checks;if(!(x)){std::cerr<<"Failure at "<<__LINE__<<": "<<#x<<"\n";return 1;}}while(0)
 static void advance(){nowMS+=2000;loop();}
-int main(){
+int main(int argc, char**){
+  if(argc>1){
+    // Private token startup. Only the authentication message may leave before approval.
+    std::string key(64,'K');
+    websocketToken=key.c_str();
+    setup();advance();
+    EXPECT(linkStarted&&!legacy&&!online&&!queued);
+    wsEvent(WStype_CONNECTED,nullptr,0);advance();
+    EXPECT(waitingAuth&&!online&&!queued);
+    EXPECT(socketClient.last=="{\"type\":\"auth\",\"token\":\""+key+"\"}");
+    wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK_EXTRA",13);advance();
+    EXPECT(!waitingAuth&&!online&&authDenied&&!queued);
+    std::cout<<"Private v2 startup and invalid acknowledgment checks passed\n";
+    return 0;
+  }
   setup();advance();
   EXPECT(cabin.sec==0&&cabin.mode==0&&cabin.q[0].t==22);
   EXPECT(logfile.find("boot,run,seq") == 0);
@@ -53,5 +67,25 @@ int main(){
   cabin.q[2].set(NAN,35);cabin.step(8);EXPECT(!cabin.validPair);
   cabin.step(12);EXPECT(cabin.stale);
   cabin.pa=75300;cabin.step(14);EXPECT(cabin.alt>7800&&cabin.alt<8200);
+  // Disconnected, late and rejected handshakes must never unlock the queue.
+  beginRun(MANUAL,0);advance();
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();
+  EXPECT(!online&&!waitingAuth&&!queued);
+  wsEvent(WStype_CONNECTED,nullptr,0);advance();
+  EXPECT(waitingAuth&&!online&&!queued);
+  nowMS+=AUTH_TIMEOUT_MS;
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();
+  EXPECT(!online&&!waitingAuth&&!queued);
+  wsEvent(WStype_CONNECTED,nullptr,0);
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();
+  EXPECT(online&&queued);
+  wsEvent(WStype_DISCONNECTED,nullptr,0);
+  EXPECT(!online&&!queued);
+  wsEvent(WStype_CONNECTED,nullptr,0);
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_ERROR",10);advance();
+  EXPECT(authDenied&&!online&&!queued&&!credential[0]);
+  wsEvent(WStype_CONNECTED,nullptr,0);
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();
+  EXPECT(!online&&!waitingAuth&&!queued);
   std::cout<<checks<<" firmware checks passed with mock peripherals, branch "<<ESP_ARDUINO_VERSION_MAJOR<<"\n";
 }

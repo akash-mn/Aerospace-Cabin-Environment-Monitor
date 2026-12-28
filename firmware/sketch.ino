@@ -23,7 +23,8 @@
  *   reset    Restart this run. Other commands are mute, json and help.
  *
  * Optional WSS connection. Revoke the previously shared keys on the server first.
- * Enter ONE command per boot with a fresh, write-only demo token, without brackets.
+ * Leave websocketToken empty in shared code. For serial provisioning, enter one
+ * command per boot with a fresh, write-only device token, without brackets.
  *   legacy <token>   /api/ws            Front probe only, sensors mode only.
  *   v2 <token>       /api/aerosense/ws  All channels. Requires the v2 receiver.
  * Use 32-128 letters, digits, hyphens or underscores. Never use production secrets.
@@ -59,6 +60,12 @@
 static const char HOST[] = "aerospace-cabin-environment-monitor.vercel.app";
 static const char PATH_WS[] = "/api/ws";
 static const char PATH_V2[] = "/api/aerosense/ws";
+
+// Four-probe WSS only. This must match AERO_DEVICE_TOKEN on the target deployment.
+// Leave empty in Git and shared Wokwi projects. Type "v2 <token>" at runtime.
+// A nonempty private value starts v2 automatically. Never put the reader token here.
+const char* websocketToken = "";  // Use a NEW token. The old one was shared publicly.
+
 static const int DHT_PINS[4] = {15, 25, 27, 26};  // front, middle, rear A and colocated rear B
 static const int LED = 2, PIEZO = 4, TRIM = 33, SURFACE = 34, SD_CS = 13;
 static const int BTN_PHASE = 32, BTN_MODE = 14, BTN_ACTION = 16;
@@ -537,7 +544,7 @@ bool logRow() {
 }
 
 // Only the networking task accesses the client. Queue depth one keeps the latest reading.
-// Credentials are supplied once at runtime and never logged or written to the SD card.
+// The device credential belongs only in the authentication message, never in logs or telemetry.
 // Use the CA bundle linked into the ESP32 core. TLS checks the server hostname.
 extern "C" {
 extern const uint8_t _binary_x509_crt_bundle_start[];
@@ -551,10 +558,26 @@ char credential[129] = {};
 std::atomic<bool> online{false};
 unsigned long authAt = 0;
 bool waitingAuth = false, authDenied = false;
+static const unsigned long AUTH_TIMEOUT_MS = 10000;
+void blockTelemetry() {
+  online = false;
+  waitingAuth = false;
+  if (txQ) xQueueReset(txQ);
+}
+void rejectCredentials() {
+  blockTelemetry();
+  authDenied = true;
+  memset(credential, 0, sizeof(credential));
+  Serial.println("[WS] Authentication rejected. Telemetry blocked. Restart with a new device token.");
+  socketClient.disconnect();
+}
 void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
   if (kind == WStype_CONNECTED) {
-    online = false;
-    if (txQ) xQueueReset(txQ);  // Discard unsent telemetry from the previous session.
+    blockTelemetry();
+    if (authDenied || !credential[0]) {
+      socketClient.disconnect();
+      return;
+    }
     waitingAuth = true;
     authAt = millis();
     char auth[180];
@@ -568,6 +591,12 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
     }
     Serial.println("[WS] Connected, waiting for AUTH_OK");
   } else if (kind == WStype_TEXT) {
+    if (authDenied) return;
+    if (waitingAuth && millis() - authAt >= AUTH_TIMEOUT_MS) {
+      blockTelemetry();
+      socketClient.disconnect();
+      return;
+    }
     if (waitingAuth && len == 7 && memcmp(data, "AUTH_OK", 7) == 0) {
       waitingAuth = false;
       online = true;
@@ -578,17 +607,12 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
       if (strspn(id, "0123456789") == len - 4) Serial.printf("[WS] DB ACK seq=%s\n", id);
     } else if (!legacy && online && len >= 10 && len <= 19 && memcmp(data, "BUFFERED ", 9) == 0) {
       Serial.println("[WS] Redis buffered sample. No PostgreSQL ACK yet.");
-    } else if ((len == 10 && memcmp(data, "AUTH_ERROR", 10) == 0) ||
+    } else if (waitingAuth || (len == 10 && memcmp(data, "AUTH_ERROR", 10) == 0) ||
                (len == 9 && memcmp(data, "AUTH_FAIL", 9) == 0)) {
-      online = false;
-      waitingAuth = false;
-      authDenied = true;
-      Serial.println("[WS] Auth rejected. Restart with a new demo credential.");
-      socketClient.disconnect();
+      rejectCredentials();
     }
   } else if (kind == WStype_DISCONNECTED || kind == WStype_ERROR) {
-    online = false;
-    waitingAuth = false;
+    blockTelemetry();
     Serial.println("[WS] Disconnected. Check Wi-Fi, TLS, route or credentials.");
   }
 }
@@ -604,8 +628,7 @@ void sender(void *) {
     unsigned long now = millis();
     if (WiFi.status() != WL_CONNECTED) {
       if (started && (online || waitingAuth)) socketClient.disconnect();
-      online = false;
-      waitingAuth = false;
+      blockTelemetry();
       if (now - attempted >= 15000) {
         attempted = now;
         WiFi.reconnect();
@@ -648,12 +671,14 @@ void sender(void *) {
       for (;;)
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
-    if (waitingAuth && millis() - authAt >= 10000) {
-      waitingAuth = false;
+    if (waitingAuth && millis() - authAt >= AUTH_TIMEOUT_MS) {
+      blockTelemetry();
       socketClient.disconnect();
     }
-    if (online && socketClient.isConnected() && xQueueReceive(txQ, &out, 0) == pdTRUE) {
+    if (online && !waitingAuth && !authDenied && socketClient.isConnected() &&
+        xQueueReceive(txQ, &out, 0) == pdTRUE) {
       if (!socketClient.sendTXT(out.text, out.used)) {
+        blockTelemetry();
         Serial.println("[WS] Write failed");
         socketClient.disconnect();
       } else if (verbose)
@@ -919,7 +944,12 @@ void setup() {
   cabin.reset(MANUAL, 0);
   Serial.printf("OLED=%d BMP=%d PWM=%d SD=%d Queue=%d\n", oledOK, baroOK, pwmOK, logOK,
                 txQ != nullptr);
-  help();
+  if (websocketToken[0]) {
+    startLink(websocketToken, false);
+  } else {
+    help();
+    Serial.println("[WS] Offline. Waiting for a device token. No telemetry sent.");
+  }
   sampledAt = millis();
 }
 void loop() {

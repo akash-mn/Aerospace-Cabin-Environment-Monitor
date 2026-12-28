@@ -4,7 +4,6 @@ import type { Point } from "@/lib/types";
 
 export type Config = {
   enabled: boolean;
-  publicRead: boolean;
   reader: boolean;
   archive: boolean;
   copilot: boolean;
@@ -49,11 +48,11 @@ export function useTelemetry(token: string) {
       setState("Device feed unconfigured");
       return;
     }
-    if (!config.publicRead && !config.reader) {
+    if (!config.reader) {
       setState("Reader access unconfigured");
       return;
     }
-    if (!config.publicRead && !token) {
+    if (!token) {
       setState("Reader token required");
       return;
     }
