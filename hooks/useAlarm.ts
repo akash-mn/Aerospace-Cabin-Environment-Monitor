@@ -9,11 +9,16 @@ export function useAlarm(active: boolean, enabled: boolean) {
   // Browsers only allow audio after a tap, so unlock it on the first interaction.
   useEffect(() => {
     const unlock = () => {
+      if (typeof AudioContext === "undefined") return;
       ctx.current ??= new AudioContext();
-      void ctx.current.resume();
+      void ctx.current.resume().catch(() => {});
     };
     window.addEventListener("pointerdown", unlock, { once: true });
-    return () => window.removeEventListener("pointerdown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      void ctx.current?.close().catch(() => {});
+      ctx.current = null;
+    };
   }, []);
 
   useEffect(() => {

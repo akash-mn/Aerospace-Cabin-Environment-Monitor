@@ -1,0 +1,7 @@
+Adafruit GFX Library
+Adafruit SSD1306
+Adafruit BusIO
+Adafruit BMP085 Library
+DHT sensor library for ESPx
+WebSockets@2.7.2
+Adafruit Unified Sensor

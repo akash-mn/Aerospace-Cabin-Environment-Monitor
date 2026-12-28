@@ -1,0 +1,404 @@
+.pin {
+  position: absolute;
+  pointer-events: all;
+  left: 0;
+  bottom: 45px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  background: rgba(20, 28, 38, 0.78);
+  border: 1px solid color-mix(in srgb, var(--tint) 48%, transparent);
+  padding: 9px 10px;
+  border-radius: 20px;
+  box-shadow: 0 5px 18px #0004;
+  color: #fff;
+}
+.pin strong {
+  color: var(--tint);
+  font-size: 13px;
+  font-weight: 740;
+}
+.pin:after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1px;
+  height: 45px;
+  background: var(--tint);
+}
+.pin i {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  top: calc(100% + 41px);
+  left: calc(50% - 4px);
+  background: var(--tint);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--tint) 30%, transparent),
+    0 0 15px var(--tint);
+  border: 1px solid white;
+}
+.pin:hover,
+.pin.picked {
+  background: rgba(20, 28, 38, 0.9);
+  border-color: var(--tint);
+}
+.plan {
+  width: 96%;
+  position: absolute;
+  left: 2%;
+  top: 50%;
+  translate: 0 -50%;
+}
+.plan svg {
+  width: 100%;
+  max-height: 66vh;
+}
+/* Extension controls inherit the dashboard's typography. Glass surfaces use globals.css. */
+.aero {
+  color: white;
+  font-size: 14px;
+}
+.aero button,
+.aero select {
+  cursor: pointer;
+}
+.aero button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.aero button:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+.aero button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.aero svg.lucide {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.aero .row,
+.aero.row,
+.aero .twinTop,
+.aero .twinFoot,
+.aero .actions,
+.aero h2,
+.aero .legend,
+.aero .btn,
+.aero .switch,
+.aero .legend span,
+.aero .icon,
+.aero .archiveRun,
+.aero .event {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.aero .row,
+.aero.row,
+.aero .twinTop,
+.aero .twinFoot {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.aero .panel {
+  min-width: 0;
+  border-radius: 32px;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.aero h2 {
+  font-size: 16px;
+  font-weight: 500;
+}
+.aero h3 {
+  font-size: 19px;
+  margin-top: 12px;
+}
+.aero p {
+  font-size: 13px;
+  line-height: 1.6;
+  margin-top: 8px;
+  color: rgba(255, 255, 255, 0.75);
+}
+.aero .switch,
+.aero .btn,
+.aero .icon,
+.aero select,
+.aero .archiveRun {
+  background: rgba(255, 255, 255, 0.035);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  font-size: 13px;
+}
+.aero .switch {
+  padding: 4px;
+  gap: 3px;
+}
+.aero .switch button,
+.aero .btn,
+.aero select {
+  border-radius: 999px;
+  padding: 8px 14px;
+  min-height: 34px;
+  white-space: nowrap;
+}
+.aero .switch .on,
+.aero .btn:hover {
+  background: rgba(255, 255, 255, 0.17);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
+}
+.aero .icon {
+  height: 36px;
+  width: 36px;
+  justify-content: center;
+}
+.aero select option {
+  background: #8a9aaa;
+  color: white;
+}
+.aero .twin {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 32px;
+  height: clamp(390px, 38vw, 510px);
+}
+.aero .twin.wide {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  z-index: 60;
+  background: rgba(138, 154, 170, 0.93);
+  border-radius: 0;
+}
+.aero .twinTop,
+.aero .twinFoot {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  z-index: 10;
+  pointer-events: none;
+}
+.aero .twinTop {
+  top: 18px;
+}
+.aero .twinFoot {
+  bottom: 15px;
+}
+.aero .twin .actions,
+.aero .twin button {
+  pointer-events: auto;
+}
+.aero .scene {
+  position: absolute;
+  inset: 34px 2% 16px -2%;
+  cursor: grab;
+  touch-action: none;
+}
+.aero .scene:active {
+  cursor: grabbing;
+}
+.aero .anchor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.aero .scene canvas {
+  filter: drop-shadow(1px 16px 16px #15253633);
+}
+.aero .legend,
+.aero .tiny {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.85);
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.aero .legend span {
+  gap: 5px;
+}
+.aero .legend i,
+.aero .event i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6ee7a0;
+}
+.aero .legend span:nth-child(2) i,
+.aero .watch i {
+  background: #ffd36b;
+}
+.aero .legend span:nth-child(3) i,
+.aero .alarm i {
+  background: #ff6b72;
+}
+.aero .legend b {
+  width: 20px;
+  border-top: 1.5px dashed white;
+}
+.aero .tools button {
+  padding: 7px 10px;
+  display: grid;
+  place-items: center;
+}
+.aero .tableWrap {
+  overflow-x: auto;
+}
+.aero table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+  text-align: right;
+  white-space: nowrap;
+}
+.aero :is(th, td) {
+  padding: 9px 2px;
+  font-weight: normal;
+}
+.aero th,
+.aero .rows span {
+  color: rgba(255, 255, 255, 0.7);
+}
+.aero :is(td, th):first-child {
+  text-align: left;
+}
+.aero .rows > div,
+.aero .event,
+.aero tr {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+.aero .rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+}
+.aero .rows b {
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.aero .rows,
+.aero .tableWrap,
+.aero .chartKeys,
+.aero .plot,
+.aero .advise button,
+.aero .history .row {
+  margin-top: 12px;
+}
+.aero .event {
+  padding: 9px 0;
+  gap: 12px;
+}
+.aero .event i {
+  flex-shrink: 0;
+}
+.aero .timeline {
+  max-height: 410px;
+  overflow: auto;
+}
+.aero .plot {
+  height: 248px;
+  min-width: 0;
+  overflow: hidden;
+}
+.aero .archiveRun {
+  border-radius: 22px;
+  gap: 15px;
+  padding: 12px 18px;
+  text-align: left;
+  width: 100%;
+  margin-top: 10px;
+}
+.aero .archiveRun span {
+  flex: 1;
+}
+.aero .archiveRun small {
+  display: block;
+  color: rgba(255, 255, 255, 0.7);
+}
+.aero .history input {
+  margin: 14px 0;
+}
+@media (max-width: 700px) {
+  .aero .twin {
+    height: 330px;
+  }
+  .aero .twinTop,
+  .aero .twinFoot {
+    left: 14px;
+    right: 14px;
+  }
+  .aero .twinTop h2 {
+    font-size: 14px;
+  }
+  .aero .twinTop h2 svg {
+    display: none;
+  }
+  .aero .scene {
+    inset: 40px 1% 25px -1%;
+  }
+  .aero .twin .switch button {
+    min-height: 26px;
+    padding: 6px 7px;
+  }
+  .aero .switch button {
+    font-size: 12px;
+    padding: 7px 11px;
+  }
+  .aero .pin {
+    font-size: 10px;
+    display: grid;
+    gap: 3px;
+    padding: 6px 9px;
+    border-radius: 14px;
+    bottom: 31px;
+  }
+  .aero .pin strong {
+    font-size: 11px;
+  }
+  .aero .pin:after {
+    height: 32px;
+  }
+  .aero .pin i {
+    top: calc(100% + 28px);
+  }
+  .aero .legend {
+    font-size: 10px;
+    gap: 6px;
+  }
+  .aero .panel {
+    padding: 16px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 385px) {
+  .aero .twinFoot .legend {
+    gap: 4px;
+    font-size: 9px;
+  }
+  .aero .legend span {
+    gap: 2px;
+  }
+  .aero .switch button {
+    padding-inline: 9px;
+  }
+  .aero .twinTop {
+    gap: 4px;
+  }
+  .aero .panel {
+    font-size: 12px;
+  }
+}

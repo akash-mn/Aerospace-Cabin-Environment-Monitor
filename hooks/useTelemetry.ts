@@ -1,123 +1,152 @@
 "use client";
+import { useEffect, useState, useRef } from "react";
+import type { Point } from "@/lib/types";
 
-import { useEffect, useState } from "react";
-import type { Reading } from "@/lib/cabin";
-
-export type Mode = "connecting" | "live" | "offline";
-
-const MAX_POINTS = 60;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isReading(value: unknown): value is Reading {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.t === "number" &&
-    Number.isFinite(value.t) &&
-    typeof value.temp === "number" &&
-    Number.isFinite(value.temp) &&
-    typeof value.hum === "number" &&
-    Number.isFinite(value.hum) &&
-    typeof value.dew === "number" &&
-    Number.isFinite(value.dew)
-  );
-}
-
-export function useTelemetry() {
-  const [readings, setReadings] = useState<Reading[]>([]);
-  const [mode, setMode] = useState<Mode>("connecting");
-  const [error, setError] = useState<string | null>(null);
-
+export type Config = {
+  enabled: boolean;
+  publicRead: boolean;
+  reader: boolean;
+  archive: boolean;
+  copilot: boolean;
+};
+export function useTelemetry(token: string) {
+  const [config, setConfig] = useState<Config>();
+  const [state, setState] = useState("Connecting");
+  const [pending, setPending] = useState(0);
+  const [points, setPoints] = useState<Point[]>([]);
+  const [tick, setTick] = useState(0);
+  const last = useRef(0);
   useEffect(() => {
-    let active = true;
-    let socket: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-    let attempts = 0;
-
-    function connect() {
-      if (!active) return;
-
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const nextSocket = new WebSocket(`${protocol}//${window.location.host}/api/ws`);
-      socket = nextSocket;
-
-      nextSocket.onopen = () => {
-        attempts = 0;
-        setMode("connecting");
-        setError(null);
-        nextSocket.send(JSON.stringify({ type: "subscribe" }));
-      };
-
-      nextSocket.onmessage = (event) => {
-        let message: unknown;
-        try {
-          message = JSON.parse(String(event.data));
-        } catch {
-          setError("The telemetry server sent an invalid message.");
-          nextSocket.close();
-          return;
+    let stopped = false,
+      timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const r = await fetch("/api/status", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!r.ok) throw Error();
+        const value = await r.json();
+        if (!stopped) setConfig(value);
+      } catch {
+        if (!stopped) {
+          setState("Status unavailable");
+          timer = setTimeout(load, 5000);
         }
-
-        if (!isRecord(message)) {
-          setError("The telemetry server sent an invalid message.");
-          nextSocket.close();
-          return;
-        }
-
-        if (message.type === "error" && typeof message.error === "string") {
-          setError(message.error);
-          return;
-        }
-
-        if (message.type === "snapshot" && Array.isArray(message.readings)) {
-          if (!message.readings.every(isReading)) {
-            setError("The telemetry server sent invalid readings.");
-            nextSocket.close();
-            return;
-          }
-          const snapshot = message.readings.slice(-MAX_POINTS);
-          setReadings(snapshot);
-          if (snapshot.length > 0) setMode("live");
-          setError(null);
-          return;
-        }
-
-        const incomingReading = message.reading;
-        if (message.type === "reading" && isReading(incomingReading)) {
-          setReadings((current) => [...current.slice(-(MAX_POINTS - 1)), incomingReading]);
-          setMode("live");
-          setError(null);
-          return;
-        }
-
-        setError("The telemetry server sent an unexpected message.");
-        nextSocket.close();
-      };
-
-      nextSocket.onerror = () => {
-        if (active) setError("Cannot connect to the telemetry server. Check the Vercel deployment, Redis, and token settings.");
-      };
-
-      nextSocket.onclose = () => {
-        if (!active) return;
-        setMode("offline");
-        setError("Disconnected from the telemetry server. Reconnecting…");
-        const delay = Math.min(1000 * 2 ** attempts, 15000);
-        attempts += 1;
-        reconnectTimer = setTimeout(connect, delay);
-      };
+      }
     }
-
-    connect();
-
+    void load();
     return () => {
-      active = false;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      socket?.close();
+      stopped = true;
+      clearTimeout(timer);
     };
   }, []);
-
-  return { readings, mode, error };
+  useEffect(() => {
+    setPoints([]);
+    setPending(0);
+    if (!config) return;
+    if (!config.enabled) {
+      setState("Device feed unconfigured");
+      return;
+    }
+    if (!config.publicRead && !config.reader) {
+      setState("Reader access unconfigured");
+      return;
+    }
+    if (!config.publicRead && !token) {
+      setState("Reader token required");
+      return;
+    }
+    let stop = false,
+      attempt = 0,
+      timer: ReturnType<typeof setTimeout>,
+      socket: WebSocket;
+    function connect() {
+      if (stop) return;
+      setState("Connecting");
+      const ws = new WebSocket(
+        (location.protocol === "https:" ? "wss://" : "ws://") +
+          location.host +
+          "/api/aerosense/ws",
+      );
+      socket = ws;
+      const timeout = setTimeout(() => ws.close(), 12000);
+      ws.onopen = () => {
+        if (!stop) ws.send(JSON.stringify({ type: "subscribe", token }));
+      };
+      ws.onmessage = (e) => {
+        clearTimeout(timeout);
+        if (stop) return;
+        if (e.data === "AUTH_ERROR") {
+          setState("Reader token rejected");
+          return;
+        }
+        try {
+          const msg = JSON.parse(e.data);
+          const readings: Point[] =
+            msg.type === "snapshot"
+              ? msg.readings
+              : msg.type === "reading"
+                ? [msg.reading]
+                : [];
+          if (!readings.length) {
+            setPoints([]);
+            setPending(msg.backlog ?? 0);
+            setState("Waiting for readings");
+            return;
+          }
+          attempt = 0;
+          const newest = readings.at(-1)!;
+          if (
+            !Number.isFinite(newest.t) ||
+            !Array.isArray(newest.probes) ||
+            newest.probes.length !== 4
+          )
+            throw Error();
+          last.current =
+            Date.now() - Math.max(0, (msg.serverTime ?? Date.now()) - newest.t);
+          setTick(Date.now());
+          setPoints((old) => {
+            const rows =
+              msg.type === "snapshot" ? readings : [...old, ...readings];
+            const run = rows.filter((x) => x.session === newest.session);
+            return Array.from(
+              new Map(run.map((row) => [row.id, row])).values(),
+            ).slice(-600);
+          });
+          setPending(msg.backlog ?? 0);
+          setState("Connected");
+        } catch {
+          ws.close();
+        }
+      };
+      ws.onclose = (e) => {
+        clearTimeout(timeout);
+        if (stop) return;
+        if (e.code === 1008) {
+          setState("Reader token rejected");
+          return;
+        }
+        setState("Disconnected");
+        timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** attempt++));
+      };
+    }
+    connect();
+    const interval = setInterval(() => setTick(Date.now()), 1000);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+      clearInterval(interval);
+      socket?.close();
+    };
+  }, [config, token]);
+  return {
+    config,
+    state:
+      state === "Connected" && tick - last.current > 6500
+        ? "Stale data"
+        : state,
+    pending,
+    points,
+  };
 }

@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import "./aero.css";
 
 export const metadata: Metadata = {
-  title: "Cabin ECS Monitor",
+  title: "AeroSense | Cabin ECS Monitor",
   description: "Live cabin temperature, humidity and dew point monitoring for aerospace environments.",
 };
 

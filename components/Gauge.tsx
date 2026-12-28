@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 
 type Props = {
   label: string;
-  value: number;
+  value: number | null;
   unit: string;
   min: number;
   max: number;
@@ -24,7 +24,7 @@ export function GaugeCard({ label, value, unit, min, max, safe, danger, icon, st
   const frac = (v: number) => Math.min(1, Math.max(0, (v - min) / (max - min)));
   const arc = C * SWEEP;
   const arcOut = C_OUT * SWEEP;
-  const p = frac(value);
+  const p = value == null ? 0 : frac(value);
 
   return (
     <article
@@ -62,7 +62,7 @@ export function GaugeCard({ label, value, unit, min, max, safe, danger, icon, st
         </svg>
         <div className="absolute inset-0 grid place-items-center">
           <div className="text-center leading-none">
-            <span className="text-3xl font-medium tabular-nums text-white sm:text-4xl">{value.toFixed(1)}</span>
+            <span className="text-3xl font-medium tabular-nums text-white sm:text-4xl">{value?.toFixed(1) ?? "—"}</span>
             <span className="ml-0.5 text-sm text-white/60">{unit}</span>
           </div>
         </div>

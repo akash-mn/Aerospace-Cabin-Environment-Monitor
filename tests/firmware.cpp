@@ -1,0 +1,57 @@
+#include "../firmware/sketch.ino"
+#include <fstream>
+#include <iostream>
+static int checks=0;
+#define EXPECT(x) do{++checks;if(!(x)){std::cerr<<"Failure at "<<__LINE__<<": "<<#x<<"\n";return 1;}}while(0)
+static void advance(){nowMS+=2000;loop();}
+int main(){
+  setup();advance();
+  EXPECT(cabin.sec==0&&cabin.mode==0&&cabin.q[0].t==22);
+  EXPECT(logfile.find("boot,run,seq") == 0);
+  EXPECT(!online&&!linkStarted&&!queued);
+  EXPECT(fabs(cabin.alt)<1);
+  EXPECT(fabs(cabin.q[0].dew-9.52)<.08);
+  EXPECT(cabin.angle==30);
+  startLink("bad",true); EXPECT(!linkStarted);
+  std::string dummy(40,'Z');startLink(dummy.c_str(),true);EXPECT(linkStarted);
+  advance();EXPECT(!queued);
+  wsEvent(WStype_CONNECTED,nullptr,0);EXPECT(!online&&socketClient.last.find("auth")!=std::string::npos);
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();EXPECT(online&&queued);
+  EXPECT(strstr((const char*)qmem,"\"type\":\"telemetry\"")&&strstr((const char*)qmem,"\"v\":")==nullptr);
+  std::ofstream("examples/legacy.json")<<(char*)qmem<<"\n";
+  beginRun(RAMP,0);advance();EXPECT(!queued);
+  legacy=false;std::ofstream frames("examples/replay.ndjson");
+  for(int k=1;k<=6;k++){
+    beginRun(k,0);
+    for(int i=0;i<=40;i++){
+      if(i==25&&k==PID_TEST)action();
+      advance();EXPECT(queued&&!fullFrame.overflow&&fullFrame.used<2048);
+      EXPECT(strstr(fullFrame.text,dummy.c_str())==nullptr);
+      frames<<fullFrame.text<<"\n";
+      if(i==4&&k==RAMP)EXPECT(cabin.ttb==180&&cabin.sec==120&&cabin.firstWatch==120);
+      if(i==20){
+        if(k==RAMP){EXPECT(cabin.event&&!cabin.split&&cabin.q[2].t==26&&cabin.q[3].t==26&&cabin.q[0].t==22);std::ofstream("examples/expanded.json")<<fullFrame.text<<"\n";}
+        if(k==DRIFT)EXPECT(!cabin.event&&cabin.split&&cabin.high&&cabin.angle==0);
+        if(k==COMMON)EXPECT(cabin.event&&!cabin.split);
+        if(k==GAP)EXPECT(cabin.stale&&cabin.event&&!cabin.validPair&&isnan(cabin.margin));
+        if(k==SPIKE_TEST)EXPECT(!cabin.event&&cabin.high);
+        if(k==PID_TEST)EXPECT(cabin.load&&cabin.plant>24&&cabin.angle<1);
+      }
+    }
+    if(k==RAMP){EXPECT(cabin.sec==1200&&finished);EXPECT(cabin.aboveSec==648&&cabin.recovery()==236);
+      EXPECT(cabin.firstHigh==308&&cabin.confirmed==338&&cabin.cleared==1046);}
+    if(k==GAP)EXPECT(cabin.unknownSec==90&&cabin.aboveSec==558);
+    if(k==SPIKE_TEST)EXPECT(cabin.aboveSec==2&&cabin.confirmed<0);
+    if(k==PID_TEST){EXPECT(!cabin.load);for(int n=0;n<140;n++)advance(); EXPECT(fabs(cabin.plant-22)<.25);}
+  }
+  wsEvent(WStype_DISCONNECTED,nullptr,0);EXPECT(!online);
+  beginRun(MANUAL,0);advance();EXPECT(!queued);
+  for(int i=1;i<=5;i++){phaseNext();advance();EXPECT(cabin.phase==i%5);}
+  cabin.surface=8;cabin.step(2);EXPECT(cabin.margin<0);
+  cabin.q[2].set(22,0);cabin.step(4);EXPECT(isnan(cabin.margin));
+  cabin.q[2].set(22,45);cabin.q[3].set(24.5,45);cabin.step(6);EXPECT(!cabin.split);
+  cabin.q[2].set(NAN,35);cabin.step(8);EXPECT(!cabin.validPair);
+  cabin.step(12);EXPECT(cabin.stale);
+  cabin.pa=75300;cabin.step(14);EXPECT(cabin.alt>7800&&cabin.alt<8200);
+  std::cout<<checks<<" firmware checks passed with mock peripherals, branch "<<ESP_ARDUINO_VERSION_MAJOR<<"\n";
+}

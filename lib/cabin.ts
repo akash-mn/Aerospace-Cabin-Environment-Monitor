@@ -1,37 +1,156 @@
-// Same limits as the ESP32 firmware (ASHRAE / commercial aviation reference).
-export const LIMITS = { tempMin: 18, tempMax: 24, rhMin: 15, rhMax: 60 } as const;
+import type { Limits, Point } from "./types";
+import type { Analysis } from "./analysis";
 
-export type Reading = { t: number; temp: number; hum: number; dew: number };
-
+export const channels = ["Front", "Mid", "Rear A", "Rear B"] as const;
+export type Reading = {
+  t: number;
+  temp: number | null;
+  hum: number | null;
+  dew: number | null;
+};
+export type TileValue = {
+  label: string;
+  value: string;
+  unit: string;
+  range: string;
+  bad: boolean;
+};
 export type CabinStatus = {
   alert: boolean;
-  code: "NOMINAL" | "HIGH_TEMP" | "LOW_TEMP" | "HIGH_RH" | "LOW_RH";
+  code: string;
   title: string;
   detail: string;
+  tiles?: TileValue[];
 };
-
-// Magnus-Tetens dew point, identical to the firmware.
-export function dewPoint(tempC: number, rh: number): number {
-  const a = 17.625;
-  const b = 243.04;
-  const alpha = Math.log(rh / 100) + (a * tempC) / (b + tempC);
-  return (b * alpha) / (a - alpha);
-}
-
-// Temperature is checked before humidity, as in the firmware.
-export function evaluate(temp: number, hum: number): CabinStatus {
-  if (temp > LIMITS.tempMax)
-    return { alert: true, code: "HIGH_TEMP", title: "Cabin is too hot", detail: `${temp.toFixed(1)} °C is above the ${LIMITS.tempMax} °C limit.` };
-  if (temp < LIMITS.tempMin)
-    return { alert: true, code: "LOW_TEMP", title: "Cabin is too cold", detail: `${temp.toFixed(1)} °C is below the ${LIMITS.tempMin} °C limit.` };
-  if (hum > LIMITS.rhMax)
-    return { alert: true, code: "HIGH_RH", title: "Humidity is too high", detail: `${hum.toFixed(1)} % is above the ${LIMITS.rhMax} % limit. Condensation and corrosion risk.` };
-  if (hum < LIMITS.rhMin)
-    return { alert: true, code: "LOW_RH", title: "Air is too dry", detail: `${hum.toFixed(1)} % is below the ${LIMITS.rhMin} % limit.` };
-  return { alert: false, code: "NOMINAL", title: "Cabin nominal", detail: "Temperature and humidity are inside the safe range." };
-}
-
-export const outOfRange = (v: number, min: number, max: number) => v < min || v > max;
-
+export const outOfRange = (v: number | null, min: number, max: number) =>
+  v !== null && (v < min || v > max);
 export const fmtTime = (t: number) =>
-  new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  new Date(t).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+export function sample(point: Point, index: number): Reading {
+  const q = point.probes[index];
+  return {
+    t: point.t,
+    temp: q?.temp ?? null,
+    hum: q?.hum ?? null,
+    dew: q?.dew ?? null,
+  };
+}
+export function readingTiles(q: Reading, l: Limits): TileValue[] {
+  return [
+    {
+      label: "Temperature",
+      value: q.temp?.toFixed(1) ?? "—",
+      unit: "°C",
+      range: l.minC + "–" + l.maxC + " °C",
+      bad: outOfRange(q.temp, l.minC, l.maxC),
+    },
+    {
+      label: "Humidity",
+      value: q.hum?.toFixed(1) ?? "—",
+      unit: "%",
+      range: l.minRH + "–" + l.maxRH + " %",
+      bad: outOfRange(q.hum, l.minRH, l.maxRH),
+    },
+  ];
+}
+// Every raw channel can alert, including a rear channel whose peer is unavailable.
+export function excursion(p: Point): CabinStatus | null {
+  const l = p.limits;
+  for (const key of ["temp", "hum"] as const) {
+    for (const [i, q] of p.probes.entries()) {
+      if (!q) continue;
+      const temp = key === "temp",
+        min = temp ? l.minC : l.minRH,
+        max = temp ? l.maxC : l.maxRH;
+      const x = q[key];
+      if (!outOfRange(x, min, max)) continue;
+      const high = x > max,
+        unit = temp ? "°C" : "%";
+      const title = temp
+        ? high
+          ? "Cabin is too hot"
+          : "Cabin is too cold"
+        : high
+          ? "Humidity is too high"
+          : "Air is too dry";
+      const detail =
+        (p.legacy ? "" : channels[i] + " · ") +
+        x.toFixed(1) +
+        " " +
+        unit +
+        " is " +
+        (high ? "above" : "below") +
+        " the " +
+        (high ? max : min) +
+        " " +
+        unit +
+        " limit.";
+      return {
+        alert: true,
+        code: [i, key, high ? "HIGH" : "LOW"].join(":"),
+        title,
+        detail,
+        tiles: readingTiles(sample(p, i), l),
+      };
+    }
+  }
+  return null;
+}
+export function describe(a: Analysis): CabinStatus {
+  const { p, d } = a;
+  const alarm = excursion(p);
+  if (alarm) return alarm;
+  if (d.margin != null && d.margin <= 0 && p.surface != null) {
+    return {
+      alert: true,
+      code: "DEW",
+      title: "Condensation possible",
+      detail:
+        "Rear surface margin is " +
+        d.margin.toFixed(1) +
+        " °C. Check the surface temperature and dew point.",
+      tiles: [
+        {
+          label: "Surface",
+          value: p.surface.toFixed(1),
+          unit: "°C",
+          range: "Above dew point",
+          bad: true,
+        },
+        {
+          label: "Dew margin",
+          value: d.margin.toFixed(1),
+          unit: "°C",
+          range: "≥ 2 °C",
+          bad: true,
+        },
+      ],
+    };
+  }
+  if (d.issues.length || a.open || a.watch || a.trend.spike)
+    return {
+      alert: false,
+      code: "REVIEW",
+      title: d.issues[0] ?? a.title,
+      detail: a.advice,
+    };
+  if (p.board && p.board.status !== "IN DEMO BAND")
+    return {
+      alert: false,
+      code: "REVIEW",
+      title: "Review the ESP32 status",
+      detail: p.board.status,
+    };
+  return {
+    alert: false,
+    code: "NOMINAL",
+    title: p.legacy
+      ? "Front cabin is in range"
+      : "All cabin parameters are nominal",
+    detail: "Temperature and humidity are inside the project range.",
+  };
+}

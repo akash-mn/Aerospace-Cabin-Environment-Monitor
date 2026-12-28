@@ -1,44 +1,95 @@
-# Cabin ECS Monitor
+# AeroSense · Live Wokwi cabin monitor
 
-The Wokwi ESP32 sends temperature, humidity, and dew point directly to the dashboard over WSS. The Vercel WebSocket route uses Upstash Redis Streams to share recent readings between function instances. Readings are not stored in browser local storage.
+The website waits for authenticated ESP32 transmissions. No browser scenario, sample injection, fallback values or auto-play runs on the page. A fresh database produces a waiting screen. The only selectable historical data comes from explicitly opening a recorded PostgreSQL session. This is an educational project for virtual sensors, with illustrative limits and no aircraft control or dispatch authority.
 
-## Configure Vercel and Upstash
+## Connect the four-probe board
 
-1. Add **Upstash Redis** from the Vercel Marketplace to this Vercel project. The integration provides `REDIS_URL`.
-2. Link this workspace to the Vercel project and pull its environment:
+1. Start with the [Aiven and Redis settings](#aiven-postgresql-and-redis) below. Configure the same environment for the Vercel deployment that serves the page and the sockets. A review branch leaves the production domain untouched. A preview uses its own hostname and environment. Give it separate test credentials and stores. A preview protected by interactive sign-in cannot accept the ESP32 connection. Use an authorized, reachable host and keep token checks enabled.
+2. Open the dashboard. Enter the website's `AERO_READ_TOKEN` in **Read-only token** and press **Connect**. The page waits with no gauges until a sample arrives. Never paste a write key into the browser.
+3. In an Arduino ESP32 Wokwi project, use the three files in [firmware](firmware). Set `HOST` in [sketch.ino](firmware/sketch.ino) to the exact deployed hostname without protocol or path. The checked-in value is the original production domain. For a branch preview replace it in your Wokwi copy and restart the board.
+4. Send `sensors` in the Wokwi Serial Monitor. On the next line send `v2 YOUR_DEVICE_TOKEN`, replacing only the last word with your fresh `AERO_DEVICE_TOKEN`. Use LF and 115200 baud. Expect `AUTH_OK` and then `DB ACK` or a Redis buffer message. Serial readings by themselves do not mean a connection was established.
+5. Change Rear A on the board. Confirm the raw rear value and the other three independent channels on the site. Change Rear B to agree. Change the surface potentiometer and compare the dew margin with the Serial Monitor. Use P to change phase. The website displays the received phase, limits, trim command, device status and time fields.
+6. The M button cycles firmware tests. For example, `ramp` causes the ESP32 to generate a heat ramp. The website identifies these transmissions as **ESP32 test**. To follow the Wokwi DHT22 sliders again, send `sensors`. The board is virtual in both cases.
+7. Stop the board. The dashboard labels the last readings stale and pauses alarms and forecasts. If you need to change keys or hosts, restart the board before authenticating again.
 
-   ```bash
-   npx vercel link
-   npx vercel env pull .env.local
-   ```
+The original glass background, gauge colors, chart colors, warning animation, sound toggle and slide-to-acknowledge interaction remain. Front, Mid, Rear A and Rear B select the original gauges and charts. Clicking the aircraft selects the corresponding channel. Temperature and humidity warnings are evaluated across all four probes. A local dew margin at or below zero also raises a warning. Unavailable values appear as a dash. No-data states cannot assert that the cabin is nominal. In **Diagnostics & forecasts** the dashed line is an estimate, separate from measured data. Use a WebGL2 browser for 3D or the automatic floor plan fallback.
 
-3. Generate a shared device token:
+## Install
 
-   ```bash
-   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-   ```
+Use Node.js 24 and npm. From the repository root run
 
-4. Add the generated value as `TELEMETRY_WS_TOKEN` in `.env.local` and in the Vercel project's environment variables. Copy the same value into `websocketToken` in the Wokwi sketch. Keep the Wokwi project private; never commit or share the token.
-5. Redeploy after setting the Vercel environment variables.
+~~~sh
+npm ci
+~~~
 
-## Configure Wokwi
+## Optional local full stack
 
-1. Copy [wokwi/sketch.ino](./wokwi/sketch.ino) into your Wokwi project's `sketch.ino`.
-2. In `websocketHost`, set your deployed Vercel hostname only, without `https://` or a trailing slash (for example, `my-cabin-monitor.vercel.app`).
-3. Set `websocketToken` to the same token configured above.
-4. Add the libraries from [wokwi/libraries.txt](./wokwi/libraries.txt). In Library Manager, search for and add **WebSockets** (the option shown in the Wokwi screenshot).
-5. Start the Wokwi simulation and open the deployed Vercel dashboard.
+Install Docker Compose v2 if you want local databases without configuring your own. Run the following after `npm ci`. The first command generates new private values in `.env.local` and refuses to overwrite an existing file. Keep the first local database password as long as you keep the Docker volume.
 
-The device connects to `wss://<vercel-host>/api/ws`. The browser connects to the same route and receives live updates. Vercel may close a WebSocket when its function reaches the configured duration; the dashboard and device reconnect automatically. Upstash Redis keeps the latest 60 readings available across function instances.
+~~~sh
+npm run setup:local
+docker compose --env-file .env.local up -d --wait
+npm run migrate
+npm run build
+npm run local
+~~~
 
-## Local development
+This production-build test server listens on 127.0.0.1 port 3000 and supports both WebSocket paths. Use `npm run local` for local sockets. Plain Next dev/start is only for UI and HTTP testing. Adjust `PORT` if required. The generated Docker settings bind Redis and PostgreSQL to loopback. In another terminal run `npm run test:local` to write one tagged test run twice and verify the archive contains one sample. Use the same environment in both terminals and a dedicated test database. It leaves the tagged run available for replay. Stop the server with Ctrl+C and run `docker compose --env-file .env.local down` to stop the services while retaining data.
 
-`next dev` can preview the UI, but it does not support Vercel's WebSocket upgrade API. For local WebSocket testing, link the Vercel project, pull `REDIS_URL`, set `TELEMETRY_WS_TOKEN`, then run:
+## Aiven PostgreSQL and Redis
 
-```bash
-npm run dev:vercel
-```
+Aiven PostgreSQL holds the durable archive. Redis provides live distribution across server instances, a bounded recent stream, rate counters and a write buffer. Use a separate Redis TCP service that supports Streams, Lua scripts and transactions. Redis is required for live transport. PostgreSQL is optional for live viewing and required for durable history.
 
-## Deploy
+1. Check your Aiven plan and power on the PostgreSQL service if it is stopped. No billing or plan change is part of this project. Obtain the service URI and the project CA certificate in the service overview. See [Aiven certificates](https://aiven.io/docs/platform/concepts/tls-ssl-certificates).
+2. Use `.env.example` as the template for a private `.env.local` or your hosting provider's server-only environment. Set `DATABASE_URL` to the complete PostgreSQL URI with the password URL-encoded. Set `AIVEN_CA_CERT` to the PEM including BEGIN and END lines, with literal `\n` where line breaks go. The connection builder verifies the certificate and host and ignores SSL query overrides. For an Aiven hostname a missing CA is an error.
+3. Apply `db/001_telemetry.sql` once via the Aiven SQL editor or `npm run migrate` with a schema owner. For the runtime use a dedicated role with CONNECT, USAGE on the schema and SELECT and INSERT on `aerosense_samples`. Keep the pool limit of three per server instance within your plan's aggregate connection limit.
+4. Configure `REDIS_URL` with a `rediss://` connection URI for remote Redis. An HTTP REST URL is incompatible. Use persistence and a no-eviction policy for pending records. No real provider credentials belong in Git, the firmware, a public screenshot or a browser bundle.
+5. Revoke the previously exposed device secrets. Generate separate random strings for `AERO_DEVICE_TOKEN`, `TELEMETRY_WS_TOKEN` and `AERO_READ_TOKEN`. Run the following locally once per secret and store each privately.
 
-Deploy this Next.js app to Vercel as usual. The Upstash Redis integration and `TELEMETRY_WS_TOKEN` must be configured for the WebSocket route to accept connections.
+~~~sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+~~~
+
+Only the reader token goes in the dashboard's **Read-only token**. It stays in tab memory. The live feed starts automatically. Choose **Browse recorded runs** to review history in a separate panel. `AERO_PUBLIC_READ=false` is the default. Enabling it intentionally makes both the live feed and historical sessions public. Gemini still needs reader authentication. All readers share access to this single lab. For a multi-tenant deployment introduce per-user authorization and separate device namespaces first.
+
+## Device and hosted installation
+
+Use an **Arduino ESP32** project in Wokwi. Copy `firmware/sketch.ino`, `firmware/diagram.json` and `firmware/libraries.txt` to the corresponding tabs. An ESP-IDF `main.c` project cannot compile this Arduino C++ sketch. The board operates locally even without a network.
+
+Use a public HTTPS host with verified WSS on port 443. The supplied `HOST` targets `aerospace-cabin-environment-monitor.vercel.app`. Change the hostname before compilation if deploying elsewhere. Configure the server variables, apply the migration and deploy the updated branch before connecting Wokwi. A cloud simulator cannot reach this machine's loopback server. [Vercel WebSockets](https://vercel.com/docs/functions/websockets) use the two Node function routes in this project. The code reconnects across connection limits. Keep an eye on usage and provider quotas.
+
+In the Wokwi serial monitor use 115200 baud and LF. Enter one connection command per boot. Replace TOKEN with a fresh write-only demo secret. Never share a serial monitor recording that includes credentials.
+
+| Command | WebSocket path | Environment variable |
+| --- | --- | --- |
+| `v2 TOKEN` | `/api/aerosense/ws` | `AERO_DEVICE_TOKEN`, with legacy token fallback only if unset |
+| `legacy TOKEN` | `/api/ws` | `TELEMETRY_WS_TOKEN` |
+
+`AUTH_OK` confirms authentication. `ACK 25` means sequence 25 reached PostgreSQL. `BUFFERED 25` confirms only Redis. Verify the dashboard, stop sending to test stale detection, then open Archive and inspect a stored run. A legacy sample populates only the front channel. Missing zones remain unavailable.
+
+The board includes four DHT22s, a BMP180, an adjustable simulated surface, an OLED, LED, buzzer, trim servo, microSD and phase/scenario/action buttons. Type `help` for serial controls. `sensors` follows the Wokwi sliders. `ramp`, `drift`, `common`, `gap`, `spike` and `pid` exercise the firmware. Use `phase` or P in sensors mode, `next` or M to cycle modes, `action` or C to mark cooling or switch the simulated load. The servo does not move Wokwi sliders. The manual and PID modes use a two-second period. Accelerated scenarios may transmit a coarser simulated time series. Their firmware event timestamps are authoritative for that run, so rounding and sampling can yield slightly different recovery times from a manually adjusted sensor run.
+
+## Data flow and limitations
+
+- A writer authenticates with `{"type":"auth","token":"TOKEN"}`. Readers use `{"type":"subscribe","token":"TOKEN"}`. See `tests/fixture.json` and `lib/server/frames.ts` for the strict v2 wire format. Frames are capped at 4096 bytes. Device writes are limited to one every 500 ms per connection. Standard firmware samples every two seconds.
+- The dashboard connects to the v2 read path, which normalizes both device versions. It follows the latest active session in a single lab feed. More than 6.5 seconds without a new receipt pauses the live forecast. Disconnects retain labeled last values. Archive data is never represented as live.
+- Redis retains 600 recent frames across runs. The buffer holds up to 10,000 pending samples when PostgreSQL is configured. Incoming traffic drains batches of 100 and backs off for 15 seconds after a database failure. Run `npm run flush` with both stores configured to drain a quiet backlog. The UI refreshes pending counts on new telemetry or reconnection. Without `DATABASE_URL`, the feed is cache-only with no archive queue.
+- A v2 primary key combines device, boot, run and sequence. Redis suppresses recent duplicates for 20 minutes. Database inserts are idempotent. The legacy format lacks sequence IDs. Losing Redis can lose uncommitted readings. The device retains only the newest unsent sample in RAM. A full queue rejects writes. SD logging is local to the Wokwi session and has no automatic backfill.
+- Device runs persist until you manage retention. Monitor storage and archive or delete older records according to your project needs. The UI lists the latest 100 runs and replays up to the last 10,000 samples per run. The original channel charts show 60 samples and the advanced chart shows up to 601. CSV and PDF export the displayed run through the cursor, which can be a partial run. Archived runs never drive the live alarm.
+- The dashboard estimates local dew point with Magnus coefficients 17.625 and 243.04. Margin is the supplied surface temperature minus the higher rear dew point. Below 2 °C prompts review. At or below zero condensation is possible. Surface presets are assumptions. No corrosion is measured.
+- Only the co-located rear pair are compared for disagreement. A difference over 2.5 °C suppresses temperature fusion. More than 10 percentage points RH suppresses humidity fusion. A single high remains visible. Both probes must exceed the project threshold continuously for 30 s to confirm rear heat. Both must be at least 0.5 °C below it for 30 s to confirm recovery. Pressure altitude is a standard atmosphere estimate.
+- Browser trends use elapsed-time Holt smoothing, short-term residual z-scores and transient suppression. A projection assumes the current rate continues. The ESP32 provides its own two-minute rate and a conservative time-to-target watch. The health index is an illustrative scoring rule, never a safety probability.
+- The local 19-tree classifier matches five synthetic patterns. It requires 61 valid readings exactly two seconds apart. `scripts/train.py` trains with 1,250 synthetic runs and evaluates 500 separate seeded runs with extra noise. `tests/model-metrics.json` reports macro F1 of 0.976 on that synthetic test only. It gives no measured real-flight accuracy. Python, NumPy and scikit-learn 1.8.0 are needed only for retraining.
+- Gemini explanations are optional and user-triggered in Diagnostics & forecasts. Set `GEMINI_API_KEY` and `GEMINI_MODEL` to enable them. The server sends only structured metrics and accepts a bounded JSON summary, a suggested simulation check and a lab note. Requests are limited to three per minute per deployment sharing Redis. Local analysis remains available on failure.
+- Optional `DISCORD_WEBHOOK_URL` or `TELEGRAM_BOT_TOKEN` with `TELEGRAM_CHAT_ID` sends best-effort device temperature/RH excursions, throttled to one per session per 120 s. Keep `ALERT_SIMULATIONS=false` to suppress generated device scenarios. Manual slider mode still sends when configured. Archive browsing never sends alerts. Check service costs before enabling external integrations.
+
+## Verification
+
+~~~sh
+npm test
+npm run typecheck
+npm run build
+npm run test:firmware
+~~~
+
+The last command requires Bash and g++ and checks 45 diagram connections, two mock core branches and the generated firmware replay against the TypeScript receiver. Mock tests supplement the separate Arduino ESP32 compile. Before presenting, repeat the live Wokwi → deployed server → Aiven test with your own secrets, verify alert delivery if enabled, and test the connection-loss behavior.

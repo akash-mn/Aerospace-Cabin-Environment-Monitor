@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["ioredis", "ws"],
+  serverExternalPackages: ["ioredis", "ws", "pg"],
 };
 
 export default nextConfig;

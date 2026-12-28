@@ -5,3 +5,12 @@ next-env.d.ts
 tsconfig.tsbuildinfo
 
 wokwi/
+
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.vercel/
+__pycache__/
+dist/

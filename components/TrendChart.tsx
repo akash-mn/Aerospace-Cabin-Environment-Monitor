@@ -20,16 +20,16 @@ export function TrendChart({ id, title, unit, color, dataKey, data, safe, delay,
   const latest = data[data.length - 1]?.[dataKey];
 
   return (
-    <section className={`fade-up liquid-glass rounded-[32px] p-4 sm:p-5 ${className}`} style={{ "--d": delay } as CSSProperties}>
+    <section className={`fade-up liquid-glass min-w-0 rounded-[32px] p-4 sm:p-5 ${className}`} style={{ "--d": delay } as CSSProperties}>
       <div className="mb-3 flex items-baseline justify-between gap-3 px-1">
         <h2 className="text-base font-medium text-white">{title}</h2>
-        {latest !== undefined && (
+        {latest != null && (
           <span className="text-sm tabular-nums text-white/60">
             {latest.toFixed(1)} {unit}
           </span>
         )}
       </div>
-      <div className="h-48 w-full sm:h-56">
+      <div className="h-48 min-w-0 w-full overflow-hidden sm:h-56">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
             <defs>
@@ -62,7 +62,7 @@ export function TrendChart({ id, title, unit, color, dataKey, data, safe, delay,
               labelFormatter={(t) => fmtTime(Number(t))}
               formatter={(v) => [`${Number(v).toFixed(1)} ${unit}`, title]}
             />
-            <Area type="monotone" dataKey={dataKey} stroke={color} strokeWidth={2.5} fill={`url(#fill-${id})`} dot={false} activeDot={{ r: 4 }} isAnimationActive animationDuration={900} animationEasing="ease-out" />
+            <Area connectNulls={false} type="monotone" dataKey={dataKey} stroke={color} strokeWidth={2.5} fill={`url(#fill-${id})`} dot={false} activeDot={{ r: 4 }} isAnimationActive animationDuration={900} animationEasing="ease-out" />
           </AreaChart>
         </ResponsiveContainer>
       </div>

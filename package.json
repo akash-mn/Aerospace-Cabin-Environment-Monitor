@@ -1,6 +1,6 @@
 {
-  "name": "cabin-ecs-monitor",
-  "version": "1.0.0",
+  "name": "aerosense",
+  "version": "2.0.0",
   "private": true,
   "overrides": {
     "magic-string": "0.30.21"
@@ -9,26 +9,44 @@
     "dev": "next dev",
     "dev:vercel": "npx vercel dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "local": "node --import tsx scripts/local.ts",
+    "migrate": "node --import tsx scripts/migrate.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "test:firmware": "bash tests/firmware.sh",
+    "flush": "node --import tsx scripts/flush.ts",
+    "test:local": "node --import tsx scripts/smoke.ts",
+    "setup:local": "node scripts/local-env.mjs"
   },
   "dependencies": {
-    "@vercel/functions": "^3.11.3",
-    "ioredis": "^6.0.0",
-    "lucide-react": "latest",
-    "next": "latest",
-    "react": "latest",
-    "react-dom": "latest",
-    "react-is": "latest",
-    "recharts": "latest",
-    "ws": "^8.23.0"
+    "@react-three/drei": "10.7.9",
+    "@react-three/fiber": "9.8.2",
+    "@vercel/functions": "3.11.3",
+    "ioredis": "6.0.0",
+    "lucide-react": "1.74.0",
+    "next": "16.4.6",
+    "pdf-lib": "1.17.1",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-is": "19.3.1",
+    "recharts": "3.11.0",
+    "server-only": "0.0.1",
+    "three": "0.188.0",
+    "ws": "8.23.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "latest",
-    "@types/node": "latest",
-    "@types/react": "latest",
-    "@types/react-dom": "latest",
-    "@types/ws": "^8.18.2",
-    "tailwindcss": "latest",
-    "typescript": "latest"
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.188.0",
+    "@types/ws": "8.18.2",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.16",
+    "typescript": "7.0.2"
   }
 }
