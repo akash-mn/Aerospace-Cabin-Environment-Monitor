@@ -120,7 +120,10 @@ export default function Dashboard() {
           style={d("0.1s")}
         >
           <div className="flex flex-wrap items-center gap-2">
-            <SourceChip connected={connected} />
+            <SourceChip
+              connected={connected}
+              reconnecting={state === "Reconnecting" && !!a}
+            />
             <div className="liquid-glass inline-flex items-center gap-2 rounded-full px-3 py-2.5 text-xs font-medium text-white/90">
               <Plane size={12} className="text-white/80" />
               <span>
@@ -151,7 +154,7 @@ export default function Dashboard() {
               : serialTest
                 ? "Wokwi serial test"
                 : state === "Reconnecting"
-                  ? "Reconnecting to the dashboard"
+                  ? "Reconnecting to Wokwi"
                   : stale
                     ? "Waiting for the next sensor update"
                     : status.title}
@@ -436,7 +439,13 @@ export default function Dashboard() {
   );
 }
 
-function SourceChip({ connected }: { connected: boolean }) {
+function SourceChip({
+  connected,
+  reconnecting,
+}: {
+  connected: boolean;
+  reconnecting: boolean;
+}) {
   return (
     <div
       role="status"
@@ -451,7 +460,7 @@ function SourceChip({ connected }: { connected: boolean }) {
       ) : (
         <WifiOff size={12} aria-hidden />
       )}
-      {connected ? "Connected" : "Disconnected"}
+      {connected ? "Connected" : reconnecting ? "Reconnecting" : "Disconnected"}
     </div>
   );
 }

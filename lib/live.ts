@@ -5,12 +5,34 @@ import { SERIAL_TEST_DEVICE, type Point } from "./types";
 export const PING_MS = 5000;
 export const PRESENCE_MS = 4 * PING_MS;
 export const DELAYED_MS = 15000;
+// A new TLS handshake may take several simulated seconds. Only an existing
+// viewer may hold its own chart during this time. This is never live data.
+export const RECONNECT_MS = 30000;
 
-export function remainingPresence(seen: number, now: number) {
+function remaining(seen: number, now: number, limit: number) {
   // Writer and subscriber may run on different Vercel instances.
   if (!Number.isFinite(seen) || !Number.isFinite(now) || seen > now + 1000)
     return 0;
-  return Math.max(0, PRESENCE_MS - Math.max(0, now - seen));
+  return Math.max(0, limit - Math.max(0, now - seen));
+}
+
+export function remainingPresence(seen: number, now: number) {
+  return remaining(seen, now, PRESENCE_MS);
+}
+
+export function remainingReconnect(
+  current: Point | undefined,
+  session: string,
+  interruptedAt: number,
+  now: number,
+) {
+  if (
+    !current ||
+    current.session !== session ||
+    current.t > interruptedAt + 1000
+  )
+    return 0;
+  return remaining(interruptedAt, now, RECONNECT_MS);
 }
 
 export function isSensorReading(p: Point) {
@@ -28,10 +50,8 @@ export function liveWindow(rows: Point[], now: number, seen?: number) {
   return latest.t <= proof && remainingPresence(proof, now) ? [latest] : [];
 }
 
-export function appendReading(rows: Point[], next: Point) {
-  const prev = rows.at(-1);
-  if (!prev) return [next];
-  if (next.t < prev.t || next.id === prev.id) return rows;
+export function newerReading(prev: Point, next: Point) {
+  if (next.t < prev.t || next.id === prev.id) return false;
   if (
     prev.board &&
     next.board &&
@@ -39,7 +59,14 @@ export function appendReading(rows: Point[], next: Point) {
     prev.board.device === next.board.device &&
     (next.board.run < prev.board.run || next.board.seq <= prev.board.seq)
   )
-    return rows;
+    return false;
+  return true;
+}
+
+export function appendReading(rows: Point[], next: Point) {
+  const prev = rows.at(-1);
+  if (!prev) return [next];
+  if (!newerReading(prev, next)) return rows;
   if (prev.session !== next.session) return [next];
   return [...rows.slice(-599), next];
 }

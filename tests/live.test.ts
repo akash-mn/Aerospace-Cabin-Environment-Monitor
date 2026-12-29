@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   PRESENCE_MS,
+  RECONNECT_MS,
   remainingPresence,
+  remainingReconnect,
   liveWindow,
   appendReading,
   isSensorReading,
@@ -110,4 +112,30 @@ test("a slow simulation keeps its current reading only with valid device presenc
   assert.equal(remainingPresence(35500, 35000), PRESENCE_MS);
   assert.equal(remainingPresence(NaN, 35000), 0);
   assert.equal(point.t, 1000);
+});
+
+test("unexpected socket loss holds only an existing chart from the same boot and run", () => {
+  const point = decode({ ...sample, mode: "sensors" }, 2, 1000, "", 0)!;
+  const since = 2000;
+  assert.equal(remainingReconnect(undefined, point.session, since, 3500), 0);
+  assert.equal(remainingReconnect(point, "other-run", since, 3500), 0);
+  assert.equal(
+    remainingReconnect(point, point.session, since, 10000),
+    RECONNECT_MS - 8000,
+  );
+  // Re-subscribing to the same marker cannot restart the timer.
+  assert.equal(
+    remainingReconnect(point, point.session, since, since + RECONNECT_MS),
+    0,
+  );
+  assert.equal(remainingReconnect(point, point.session, NaN, 3000), 0);
+  assert.equal(remainingReconnect(point, point.session, 9000, 3000), 0);
+  const next = decode(
+    { ...sample, mode: "sensors", seq: sample.seq + 2 },
+    2,
+    15000,
+    "",
+    0,
+  )!;
+  assert.deepEqual(appendReading([point], next), [point, next]);
 });

@@ -50,6 +50,7 @@ int main(int argc, char**){
   advance();EXPECT(!queued);
   wsEvent(WStype_CONNECTED,nullptr,0);EXPECT(!online&&socketClient.last.find("auth")!=std::string::npos);
   wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();EXPECT(online&&queued);
+  trackWrite();EXPECT(!waitingReply); // Legacy frames have no receipt.
   EXPECT(strstr((const char*)qmem,"\"type\":\"telemetry\"")&&strstr((const char*)qmem,"\"v\":")==nullptr);
   std::ofstream("examples/legacy.json")<<(char*)qmem<<"\n";
   beginRun(RAMP,0);advance();EXPECT(!queued);
@@ -104,16 +105,24 @@ int main(int argc, char**){
   EXPECT(online&&queued&&seqID==authSeq&&!strcmp(netStage.load(),"AUTHENTICATED"));
   EXPECT(!strcmp((const char*)qmem,fullFrame.text));
   EXPECT(!strcmp(HOST,"aerospace-cabin-environment-monitor-zeta.vercel.app"));
+  trackWrite();nowMS+=REPLY_TIMEOUT_MS-1;
+  EXPECT(waitingReply&&!replyTimedOut());
+  trackWrite();nowMS++;EXPECT(replyTimedOut()); // Writes cannot postpone a dead stream.
+  socketClient.retryStream();EXPECT(socketClient.closeCode==4001);
   wsEvent(WStype_TEXT,(uint8_t*)"BUFFERED x",10);
-  EXPECT(bufferedReplies==0);
+  EXPECT(bufferedReplies==0&&waitingReply);
   wsEvent(WStype_TEXT,(uint8_t*)"BUFFERED 3",10);
-  EXPECT(bufferedReplies==1&&!strcmp(netStage.load(),"BUFFERED"));
+  EXPECT(bufferedReplies==1&&!strcmp(netStage.load(),"BUFFERED")&&!waitingReply);
+  trackWrite();
   wsEvent(WStype_TEXT,(uint8_t*)"ACK 4",5);
-  EXPECT(dbReplies==1&&!strcmp(netStage.load(),"DB_ACK"));
+  EXPECT(dbReplies==1&&!strcmp(netStage.load(),"DB_ACK")&&!waitingReply);
+  trackWrite();wsEvent(WStype_TEXT,(uint8_t*)"ARCHIVE_FULL",12);
+  EXPECT(!waitingReply&&online);
   char ncmd[]="net";command(ncmd);
   EXPECT(online&&queued&&dbReplies==1);
+  trackWrite();
   wsEvent(WStype_DISCONNECTED,nullptr,0);
-  EXPECT(!online&&!queued);
+  EXPECT(!online&&!queued&&!waitingReply&&!strcmp(netStage.load(),"STREAM_CLOSED"));
   wsEvent(WStype_CONNECTED,nullptr,0);
   wsEvent(WStype_TEXT,(uint8_t*)"AUTH_ERROR",10);advance();
   EXPECT(authDenied&&!online&&!queued&&!credential[0]);

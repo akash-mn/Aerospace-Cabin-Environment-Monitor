@@ -1,7 +1,7 @@
 import type Redis from "ioredis";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { PRESENCE_MS, remainingPresence } from "../live";
+import { PRESENCE_MS, RECONNECT_MS, remainingPresence } from "../live";
 import type { Point } from "../types";
 import { cache } from "./db";
 
@@ -17,6 +17,7 @@ const update = `
 local owner = redis.call('HGET', KEYS[2], 'id')
 local same = owner == ARGV[1]
 local data = ARGV[3]
+local interrupted = ''
 if ARGV[6] == 'pong' then
   -- Renew only the currently displayed sample. Never resurrect a closed
   -- connection, replace another writer, or advance a sample timestamp.
@@ -27,6 +28,11 @@ if ARGV[6] == 'pong' then
   redis.call('PEXPIRE',KEYS[2],ARGV[5])
 elseif data == '' then
   if not same then return 0 end
+  -- A transport interruption carries the run identity only. A new page
+  -- cannot display the stopped board's measurements from this marker.
+  if ARGV[6] == 'interrupt' then
+    interrupted = redis.call('HGET',KEYS[2],'session') or ''
+  end
   redis.call('DEL', KEYS[2])
 else
   if not same and owner and tonumber(redis.call('HGET',KEYS[2],'start')) > tonumber(ARGV[2]) then return 0 end
@@ -34,10 +40,10 @@ else
   local seq = redis.call('GET',KEYS[3])
   if seq and tonumber(seq) >= tonumber(ARGV[4]) then return 0 end
   redis.call('SET',KEYS[3],ARGV[4],'EX',1200)
-  redis.call('HSET',KEYS[2],'id',ARGV[1],'start',ARGV[2])
+  redis.call('HSET',KEYS[2],'id',ARGV[1],'start',ARGV[2],'session',ARGV[8])
   redis.call('PEXPIRE',KEYS[2],ARGV[5])
 end
-redis.call('XADD',KEYS[1],'MAXLEN',1,'*','data',data,'seen',ARGV[7])
+redis.call('XADD',KEYS[1],'MAXLEN',1,'*','data',data,'seen',ARGV[7],'interrupted',interrupted)
 redis.call('PEXPIRE',KEYS[1],ARGV[5])
 return 1`;
 
@@ -51,7 +57,15 @@ export function confirmPresence(link: Writer) {
   return change(link, "pong");
 }
 
-function change(link: Writer, operation: "publish" | "pong", point?: Point) {
+export function interrupt(link: Writer) {
+  return change(link, "interrupt");
+}
+
+function change(
+  link: Writer,
+  operation: "publish" | "pong" | "interrupt",
+  point?: Point,
+) {
   return cache().eval(
     update,
     3,
@@ -62,14 +76,16 @@ function change(link: Writer, operation: "publish" | "pong", point?: Point) {
     link.started,
     point ? JSON.stringify(point) : "",
     point?.board?.seq ?? point?.t ?? 0,
-    PRESENCE_MS,
+    operation === "interrupt" ? RECONNECT_MS : PRESENCE_MS,
     operation,
     point?.t ?? Date.now(),
+    point?.session ?? "",
   );
 }
 
 type Row = [string, string[]];
-type Current = { point: Point; seen: number };
+type Current =
+  { point: Point; seen: number } | { interrupted: string; seen: number };
 type Listener = (
   current: Current | null,
   event: "snapshot" | "reading" | "presence",
@@ -79,7 +95,9 @@ const viewers = new Set<Viewer>();
 let active: Redis | undefined;
 let latest: Current | null | undefined;
 
-function parse(row?: Row) {
+function parse(row?: Row): Current | null {
+  const interrupted = row?.[1][5];
+  if (interrupted) return { interrupted, seen: Number(row?.[1][3]) };
   const data = row?.[1][1];
   if (!data) return null;
   const point: Point = JSON.parse(data);
@@ -129,11 +147,14 @@ async function follow(redis: Redis) {
       cursor = next[0];
       const previous = latest;
       latest = parse(next);
-      const event = !latest
-        ? "snapshot"
-        : latest.point.id === previous?.point.id
-          ? "presence"
-          : "reading";
+      const event =
+        !latest || "interrupted" in latest
+          ? "snapshot"
+          : previous &&
+              "point" in previous &&
+              latest.point.id === previous.point.id
+            ? "presence"
+            : "reading";
       for (const viewer of viewers) viewer.push(latest, event);
     }
   } catch {
@@ -163,7 +184,12 @@ export function watchCurrent(push: Listener, fail: () => void) {
   viewers.add(viewer);
   if (latest !== undefined)
     push(
-      latest && remainingPresence(latest.seen, Date.now()) ? latest : null,
+      latest &&
+        ("interrupted" in latest
+          ? Date.now() - latest.seen < RECONNECT_MS
+          : remainingPresence(latest.seen, Date.now()))
+        ? latest
+        : null,
       "snapshot",
     );
   return () => {

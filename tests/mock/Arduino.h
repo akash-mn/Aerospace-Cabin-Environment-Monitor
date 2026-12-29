@@ -42,7 +42,12 @@ struct {
   void mode(int){} void setAutoReconnect(bool){}void begin(const char*,const char*,int){}int status(){return 3;}void reconnect(){}} WiFi;
 enum WStype_t {WStype_CONNECTED,WStype_TEXT,WStype_DISCONNECTED,WStype_ERROR};
 enum {WSC_NOT_CONNECTED, WSC_HEADER};
-struct WebSocketsClient{
+struct WebSockets {
+  uint16_t closeCode = 0;
+  void clientDisconnect(void*, uint16_t code) { closeCode = code; }
+};
+struct WebSocketsClient : protected WebSockets{
+  using WebSockets::closeCode;
   struct Transport {
     int lastError(char*buf,size_t n){snprintf(buf,n,"certificate check failed");return -9984;}
   } tls;

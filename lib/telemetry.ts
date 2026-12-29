@@ -8,6 +8,7 @@ import { notify } from "./server/webhook";
 import { isSensorReading, PING_MS, PRESENCE_MS } from "./live";
 import {
   confirmPresence,
+  interrupt,
   publish,
   watchCurrent,
   writer,
@@ -108,10 +109,15 @@ export function registerTelemetrySocket(
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let lastPong = 0;
   let challenge = "";
+  let nextFrameAt = 0;
+  let timedOut = false;
   function checkDevice() {
     if (ws.readyState !== WebSocket.OPEN) return;
     const idle = Date.now() - Math.max(last, lastPong);
-    if (idle >= PRESENCE_MS) return ws.terminate();
+    if (idle >= PRESENCE_MS) {
+      timedOut = true;
+      return ws.terminate();
+    }
     if (idle < PING_MS) return;
     // Standard control frames are handled by the ESP32 WebSockets library.
     // Only matching replies from this device socket can extend its presence.
@@ -135,15 +141,28 @@ export function registerTelemetrySocket(
     () => ws.close(1008, "Authentication required"),
     10000,
   );
-  function clean() {
+  function clean(code: number) {
     clearTimeout(expire);
     clearInterval(heartbeat);
     challenge = "";
     unsubscribe?.();
     unsubscribe = undefined;
     if (role === "device" && last && !serialTest) {
+      // Network loss and function restarts don't necessarily end a Wokwi
+      // run. A normal close, rejected packet or expired heartbeat does.
+      const retry =
+        version === 2 &&
+        !timedOut &&
+        [1001, 1005, 1006, 1011, 1012, 1013, 4001].includes(code);
+      console.info("[AeroSense] Device socket closed", {
+        code,
+        retry,
+        timedOut,
+        durationMs: Date.now() - start,
+        lastFrameAgeMs: Date.now() - last,
+      });
       last = 0;
-      void publish(link).catch(() =>
+      void (retry ? interrupt(link) : publish(link)).catch(() =>
         console.warn("[AeroSense] Waiting for live expiry"),
       );
     }
@@ -151,7 +170,7 @@ export function registerTelemetrySocket(
     if (!clients.size) clearTimeout(timer);
   }
   ws.on("close", clean);
-  ws.on("error", clean);
+  ws.on("error", () => clean(1006));
   ws.on("message", (raw, binary) => {
     if (ws.readyState !== WebSocket.OPEN) return;
     if (binary || raw.toString().length > 4096) {
@@ -179,6 +198,8 @@ export function registerTelemetrySocket(
           unsubscribe = watchCurrent(
             (current, event) => {
               if (!current) return send(ws, { type: "snapshot", readings: [] });
+              if ("interrupted" in current)
+                return send(ws, { type: "snapshot", readings: [], ...current });
               const { point, seen } = current;
               if (event === "presence")
                 return send(ws, { type: "presence", id: point.id, seen });
@@ -214,7 +235,13 @@ export function registerTelemetrySocket(
       return;
     }
     const now = Date.now();
-    if (role !== "device" || now - last < 500 || inFlight >= 4) {
+    // Allow two v2 frames to arrive together after gateway jitter. Keep
+    // the sustained two-per-second limit and the in-flight bound.
+    if (
+      role !== "device" ||
+      nextFrameAt > now + (version === 2 ? 500 : 0) ||
+      inFlight >= 4
+    ) {
       ws.close(1008, "Device rate or role");
       return;
     }
@@ -224,6 +251,7 @@ export function registerTelemetrySocket(
       return;
     }
     const first = last === 0;
+    nextFrameAt = Math.max(now, nextFrameAt) + 500;
     // A one-shot loopback serial test intentionally closes after its ACK.
     serialTest = allowLabFrames && p.board?.device === SERIAL_TEST_DEVICE;
     last = now;

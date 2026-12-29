@@ -4,7 +4,9 @@ import {
   appendReading,
   DELAYED_MS,
   liveWindow,
+  newerReading,
   remainingPresence,
+  remainingReconnect,
 } from "@/lib/live";
 import type { Point } from "@/lib/types";
 
@@ -73,9 +75,7 @@ export function useTelemetry() {
       setPoints([]);
       setState(reason);
     }
-    function confirm(point: Point, serverTime: number, seen: number) {
-      const remaining = remainingPresence(seen, serverTime);
-      if (!remaining) return clear("Waiting for readings");
+    function scheduleExpiry(remaining: number, resubscribe: boolean) {
       clearTimeout(expiry);
       clearTimeout(delayed);
       clearTimeout(reconnecting);
@@ -84,8 +84,13 @@ export function useTelemetry() {
       expiry = setTimeout(() => {
         clear("Waiting for readings");
         // Re-subscribe if a silent transport failure lost the disconnect.
-        socket?.close();
+        if (resubscribe) socket?.close();
       }, remaining);
+    }
+    function confirm(point: Point, serverTime: number, seen: number) {
+      const remaining = remainingPresence(seen, serverTime);
+      if (!remaining) return clear("Waiting for readings");
+      scheduleExpiry(remaining, true);
       const wait = DELAYED_MS - (serverTime - point.t);
       setState(wait > 0 ? "Connected" : "Delayed");
       if (wait > 0) delayed = setTimeout(() => setState("Delayed"), wait);
@@ -121,15 +126,25 @@ export function useTelemetry() {
             msg.type === "snapshot" ? msg.readings : [msg.reading];
           if (!Array.isArray(readings)) throw Error();
           attempt = 0;
+          if (msg.type === "snapshot" && !readings.length && msg.interrupted) {
+            // Only keep an already visible session. A resubscription sees the
+            // original interruption time and cannot extend the grace period.
+            const remaining = remainingReconnect(
+              current,
+              msg.interrupted,
+              msg.seen,
+              msg.serverTime,
+            );
+            if (!remaining) return clear("Waiting for readings");
+            scheduleExpiry(remaining, false);
+            setState("Reconnecting");
+            return;
+          }
           const [next] = liveWindow(readings, msg.serverTime, msg.seen);
           if (!next) return clear("Waiting for readings");
           if (!Array.isArray(next.probes) || next.probes.length !== 4)
             throw Error();
-          if (
-            current &&
-            next.id !== current.id &&
-            appendReading([current], next).at(-1) !== next
-          )
+          if (current && next.id !== current.id && !newerReading(current, next))
             return;
           current = next;
           confirm(next, msg.serverTime, msg.seen ?? next.t);

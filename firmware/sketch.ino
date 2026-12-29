@@ -572,6 +572,12 @@ void reportNetwork() {
 // This observes the normal verified connection, without a second TLS session.
 class CabinSocket : public WebSocketsClient {
  public:
+  // 4001 is AeroSense's private close code for a transport retry. A normal
+  // close would incorrectly tell viewers that this run has ended.
+  void retryStream() {
+    if (isConnected()) WebSockets::clientDisconnect(&_client, 4001);
+    else disconnect();
+  }
   void pollLink() {
     const bool attempt = _client.status == WSC_NOT_CONNECTED && !_client.tcp;
     if (attempt) {
@@ -615,10 +621,25 @@ std::atomic<bool> online{false}, firstReading{false};
 unsigned long authAt = 0;
 bool waitingAuth = false, authDenied = false;
 static const unsigned long AUTH_TIMEOUT_MS = 10000;
+// A v2 write gets an application reply even when PostgreSQL is offline.
+// Watch that return path instead of running a second short pong deadline.
+// Only the network task accesses these fields.
+static const unsigned long REPLY_TIMEOUT_MS = 15000;
+bool waitingReply = false;
+unsigned long waitingSince = 0;
+void trackWrite() {
+  if (legacy || waitingReply) return;
+  waitingSince = millis();
+  waitingReply = true;
+}
+bool replyTimedOut() {
+  return waitingReply && millis() - waitingSince >= REPLY_TIMEOUT_MS;
+}
 void blockTelemetry() {
   online = false;
   firstReading = false;
   waitingAuth = false;
+  waitingReply = false;
   if (txQ) xQueueReset(txQ);
 }
 void rejectCredentials() {
@@ -670,16 +691,19 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
       char id[11] = {};
       memcpy(id, data + 4, len - 4);
       if (strspn(id, "0123456789") == len - 4) {
+        waitingReply = false;
         ++dbReplies;
         netStage = "DB_ACK";
         Serial.printf("[WS] DB ACK seq=%s\n", id);
       }
     } else if (!legacy && online && len == 12 && memcmp(data, "ARCHIVE_FULL", 12) == 0) {
+      waitingReply = false;
       netStage = "ARCHIVE_FULL";
       Serial.println("[WS] Live only. Archive queue full. Check PostgreSQL.");
     } else if (!legacy && online && len >= 10 && len <= 19 && memcmp(data, "BUFFERED ", 9) == 0) {
       for (size_t i = 9; i < len; ++i)
         if (data[i] < '0' || data[i] > '9') return;
+      waitingReply = false;
       ++bufferedReplies;
       netStage = "BUFFERED";
       Serial.println("[WS] Redis buffered sample. No PostgreSQL ACK yet.");
@@ -694,8 +718,10 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
     const bool wasWaiting = waitingAuth;
     blockTelemetry();
     if (authDenied) return;
-    if (wasOnline) netStage = "STREAM_CLOSED";
-    else if (wasWaiting) netStage = "AUTH_CLOSED";
+    if (wasOnline) {
+      netStage = "STREAM_CLOSED";
+      Serial.println("[WS] Stream interrupted. Reconnecting automatically in the same run.");
+    } else if (wasWaiting) netStage = "AUTH_CLOSED";
     else if (data && len == 23 && memcmp(data, "Header response timeout", 23) == 0)
       netStage = "UPGRADE_TIMEOUT";
     else if (!strcmp(netStage.load(), "UPGRADE")) netStage = "UPGRADE_FAILED";
@@ -714,7 +740,7 @@ void sender(void *) {
   for (;;) {
     unsigned long now = millis();
     if (WiFi.status() != WL_CONNECTED) {
-      if (started && (online || waitingAuth)) socketClient.disconnect();
+      if (started && (online || waitingAuth)) socketClient.retryStream();
       blockTelemetry();
       netStage = "WIFI";
       if (now - attempted >= 15000) {
@@ -751,7 +777,9 @@ void sender(void *) {
       socketClient.beginSslWithBundle(HOST, 443, path, roots, protocol);
 #endif
       socketClient.setReconnectInterval(1200);
-      socketClient.enableHeartbeat(15000, 3000, 2);
+      // The v2 server pings idle boards. WebSockets answers automatically.
+      // Legacy connections do not have per-frame replies.
+      if (legacy) socketClient.enableHeartbeat(15000, 3000, 2);
       started = true;
       netStage = "READY";
       Serial.printf("[WS] Target %s:443%s\n", HOST, path);
@@ -768,14 +796,21 @@ void sender(void *) {
       blockTelemetry();
       socketClient.disconnect();
     }
+    if (online && replyTimedOut()) {
+      netStage = "REPLY_TIMEOUT";
+      Serial.println("[WS] No telemetry reply for 15s. Reconnecting.");
+      blockTelemetry();
+      socketClient.retryStream();
+    }
     if (online && !waitingAuth && !authDenied && socketClient.isConnected() &&
         xQueueReceive(txQ, &out, 0) == pdTRUE) {
       if (!socketClient.sendTXT(out.text, out.used)) {
         blockTelemetry();
         netStage = "WRITE_FAILED";
         Serial.println("[WS] Write failed");
-        socketClient.disconnect();
+        socketClient.retryStream();
       } else {
+        trackWrite();
         ++sentFrames;
         if (sentFrames.load() == 1 || verbose)
           Serial.println("[WS] Frame written to socket");
