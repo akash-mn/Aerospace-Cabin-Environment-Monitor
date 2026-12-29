@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  FRESH_MS,
+  PRESENCE_MS,
+  remainingPresence,
   liveWindow,
   appendReading,
   isSensorReading,
@@ -21,9 +22,9 @@ test("live snapshot includes at most one fresh reading", () => {
     liveWindow([point(20000), ...series.slice(-2)], now),
     series.slice(-1),
   );
-  assert.deepEqual(liveWindow([point(FRESH_MS + 1)], now), []);
-  assert.deepEqual(liveWindow([point(-500)], now), []);
-  assert.equal(liveWindow([point(FRESH_MS)], now).length, 1);
+  assert.deepEqual(liveWindow([point(PRESENCE_MS)], now), []);
+  assert.deepEqual(liveWindow([point(-1500)], now), []);
+  assert.equal(liveWindow([point(PRESENCE_MS - 1)], now).length, 1);
 });
 
 test("only a direct same-origin loopback dashboard gets local tools", () => {
@@ -69,7 +70,7 @@ test("only a direct same-origin loopback dashboard gets local tools", () => {
   }
 });
 
-test("sensor resets, late frames and expired gaps cannot restore previous charts", () => {
+test("sensor resets start new charts and late frames are ignored", () => {
   const p = (t: number, seq: number, run = 1, boot = sample.boot) =>
     decode({ ...sample, mode: "sensors", run, seq, boot }, 2, t, "", 0)!;
   const series = [p(1000, 1), p(3000, 2)];
@@ -77,11 +78,11 @@ test("sensor resets, late frames and expired gaps cannot restore previous charts
   assert.equal(appendReading(series, p(4000, 2)), series);
   assert.equal(appendReading(series, p(4000, 1)), series);
   assert.equal(appendReading(series, p(500, 3)), series);
-  for (const fresh of [
-    p(10000, 3),
-    p(5000, 3, 2),
-    p(5000, 1, 1, "1111111111111111"),
-  ]) {
+  assert.deepEqual(appendReading(series, p(10900, 3)), [
+    ...series,
+    p(10900, 3),
+  ]);
+  for (const fresh of [p(5000, 3, 2), p(5000, 1, 1, "1111111111111111")]) {
     assert.deepEqual(appendReading(series, fresh), [fresh]);
   }
   assert(isSensorReading(series[0]));
@@ -97,4 +98,16 @@ test("sensor resets, late frames and expired gaps cannot restore previous charts
       )!,
     ),
   );
+});
+
+test("a slow simulation keeps its current reading only with valid device presence", () => {
+  const point = decode({ ...sample, mode: "sensors" }, 2, 1000, "", 0)!;
+  assert.deepEqual(liveWindow([point], 8800), [point]);
+  assert.deepEqual(liveWindow([point], 40000), []);
+  assert.deepEqual(liveWindow([point], 40000, 35000), [point]);
+  assert.deepEqual(liveWindow([], 40000, 35000), []);
+  assert.equal(remainingPresence(35000, 35000 + PRESENCE_MS), 0);
+  assert.equal(remainingPresence(35500, 35000), PRESENCE_MS);
+  assert.equal(remainingPresence(NaN, 35000), 0);
+  assert.equal(point.t, 1000);
 });

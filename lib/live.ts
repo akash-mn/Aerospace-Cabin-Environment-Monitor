@@ -1,11 +1,16 @@
 import { SERIAL_TEST_DEVICE, type Point } from "./types";
 
-// Three missed two-second transmissions, plus a small allowance for jitter.
-export const FRESH_MS = 6500;
-export function isFresh(received: number, now: number) {
-  return (
-    Number.isFinite(received) && received <= now && now - received <= FRESH_MS
-  );
+// Wall-clock connection liveness and the age of a simulated measurement
+// are independent. Two simulated seconds can take much longer in Wokwi.
+export const PING_MS = 5000;
+export const PRESENCE_MS = 4 * PING_MS;
+export const DELAYED_MS = 15000;
+
+export function remainingPresence(seen: number, now: number) {
+  // Writer and subscriber may run on different Vercel instances.
+  if (!Number.isFinite(seen) || !Number.isFinite(now) || seen > now + 1000)
+    return 0;
+  return Math.max(0, PRESENCE_MS - Math.max(0, now - seen));
 }
 
 export function isSensorReading(p: Point) {
@@ -16,9 +21,11 @@ export function isSensorReading(p: Point) {
 
 // The public view never hydrates a chart from previous samples. A subscriber
 // can join mid-run and start with the current reading, then accumulate its own.
-export function liveWindow(rows: Point[], now: number) {
+export function liveWindow(rows: Point[], now: number, seen?: number) {
   const latest = rows.at(-1);
-  return latest && isFresh(latest.t, now) ? [latest] : [];
+  if (!latest || !Number.isFinite(latest.t)) return [];
+  const proof = seen ?? latest.t;
+  return latest.t <= proof && remainingPresence(proof, now) ? [latest] : [];
 }
 
 export function appendReading(rows: Point[], next: Point) {
@@ -33,6 +40,6 @@ export function appendReading(rows: Point[], next: Point) {
     (next.board.run < prev.board.run || next.board.seq <= prev.board.seq)
   )
     return rows;
-  if (prev.session !== next.session || !isFresh(prev.t, next.t)) return [next];
+  if (prev.session !== next.session) return [next];
   return [...rows.slice(-599), next];
 }

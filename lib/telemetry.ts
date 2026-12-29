@@ -5,8 +5,13 @@ import { decode } from "./server/frames";
 import { cache } from "./server/db";
 import { STREAM, writePoint, pending } from "./server/storage";
 import { notify } from "./server/webhook";
-import { isSensorReading } from "./live";
-import { publish, watchCurrent, writer } from "./server/current";
+import { isSensorReading, PING_MS, PRESENCE_MS } from "./live";
+import {
+  confirmPresence,
+  publish,
+  watchCurrent,
+  writer,
+} from "./server/current";
 import { SERIAL_TEST_DEVICE, type Point } from "./types";
 
 type Feed = "compact" | "full";
@@ -100,12 +105,40 @@ export function registerTelemetrySocket(
     last = 0,
     inFlight = 0,
     serialTest = false;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let lastPong = 0;
+  let challenge = "";
+  function checkDevice() {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const idle = Date.now() - Math.max(last, lastPong);
+    if (idle >= PRESENCE_MS) return ws.terminate();
+    if (idle < PING_MS) return;
+    // Standard control frames are handled by the ESP32 WebSockets library.
+    // Only matching replies from this device socket can extend its presence.
+    challenge ||= randomUUID();
+    ws.ping(challenge);
+  }
+  ws.on("pong", (payload) => {
+    if (
+      !challenge ||
+      payload.toString() !== challenge ||
+      ws.readyState !== WebSocket.OPEN
+    )
+      return;
+    challenge = "";
+    lastPong = Date.now();
+    void confirmPresence(link).catch(() =>
+      console.warn("[AeroSense] Cannot renew device presence"),
+    );
+  });
   const expire = setTimeout(
     () => ws.close(1008, "Authentication required"),
     10000,
   );
   function clean() {
     clearTimeout(expire);
+    clearInterval(heartbeat);
+    challenge = "";
     unsubscribe?.();
     unsubscribe = undefined;
     if (role === "device" && last && !serialTest) {
@@ -144,13 +177,18 @@ export function registerTelemetrySocket(
         role = "reader";
         try {
           unsubscribe = watchCurrent(
-            (point, initial) =>
+            (current, event) => {
+              if (!current) return send(ws, { type: "snapshot", readings: [] });
+              const { point, seen } = current;
+              if (event === "presence")
+                return send(ws, { type: "presence", id: point.id, seen });
               send(
                 ws,
-                initial || !point
-                  ? { type: "snapshot", readings: point ? [point] : [] }
-                  : { type: "reading", reading: point },
-              ),
+                event === "snapshot"
+                  ? { type: event, readings: [point], seen }
+                  : { type: event, reading: point, seen },
+              );
+            },
             () => ws.close(1011, "Live cache unavailable"),
           );
         } catch {
@@ -189,6 +227,8 @@ export function registerTelemetrySocket(
     // A one-shot loopback serial test intentionally closes after its ACK.
     serialTest = allowLabFrames && p.board?.device === SERIAL_TEST_DEVICE;
     last = now;
+    challenge = "";
+    if (first && !serialTest) heartbeat = setInterval(checkDevice, PING_MS);
     inFlight++;
     // Publish independently. A slow Aiven connection or a full retry queue
     // must never delay a sensor change on the dashboard.

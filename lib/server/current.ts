@@ -1,7 +1,7 @@
 import type Redis from "ioredis";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { FRESH_MS, isFresh } from "../live";
+import { PRESENCE_MS, remainingPresence } from "../live";
 import type { Point } from "../types";
 import { cache } from "./db";
 
@@ -16,7 +16,16 @@ export function writer() {
 const update = `
 local owner = redis.call('HGET', KEYS[2], 'id')
 local same = owner == ARGV[1]
-if ARGV[3] == '' then
+local data = ARGV[3]
+if ARGV[6] == 'pong' then
+  -- Renew only the currently displayed sample. Never resurrect a closed
+  -- connection, replace another writer, or advance a sample timestamp.
+  if not same then return 0 end
+  local latest = redis.call('XREVRANGE',KEYS[1],'+','-','COUNT',1)
+  if #latest == 0 then return 0 end
+  data = latest[1][2][2]
+  redis.call('PEXPIRE',KEYS[2],ARGV[5])
+elseif data == '' then
   if not same then return 0 end
   redis.call('DEL', KEYS[2])
 else
@@ -28,13 +37,21 @@ else
   redis.call('HSET',KEYS[2],'id',ARGV[1],'start',ARGV[2])
   redis.call('PEXPIRE',KEYS[2],ARGV[5])
 end
-redis.call('XADD',KEYS[1],'MAXLEN',1,'*','data',ARGV[3])
+redis.call('XADD',KEYS[1],'MAXLEN',1,'*','data',data,'seen',ARGV[7])
 redis.call('PEXPIRE',KEYS[1],ARGV[5])
 return 1`;
 
 // Clearing on disconnect is conditional. An old connection closing must not
 // clear a newer boot, including across function instance boundaries.
 export function publish(link: Writer, point?: Point) {
+  return change(link, "publish", point);
+}
+
+export function confirmPresence(link: Writer) {
+  return change(link, "pong");
+}
+
+function change(link: Writer, operation: "publish" | "pong", point?: Point) {
   return cache().eval(
     update,
     3,
@@ -45,22 +62,29 @@ export function publish(link: Writer, point?: Point) {
     link.started,
     point ? JSON.stringify(point) : "",
     point?.board?.seq ?? point?.t ?? 0,
-    FRESH_MS,
+    PRESENCE_MS,
+    operation,
+    point?.t ?? Date.now(),
   );
 }
 
 type Row = [string, string[]];
-type Listener = (point: Point | null, initial: boolean) => void;
+type Current = { point: Point; seen: number };
+type Listener = (
+  current: Current | null,
+  event: "snapshot" | "reading" | "presence",
+) => void;
 type Viewer = { push: Listener; fail: () => void };
 const viewers = new Set<Viewer>();
 let active: Redis | undefined;
-let latest: Point | null | undefined;
+let latest: Current | null | undefined;
 
 function parse(row?: Row) {
   const data = row?.[1][1];
   if (!data) return null;
   const point: Point = JSON.parse(data);
-  return isFresh(point.t, Date.now()) ? point : null;
+  const seen = Number(row?.[1][3] ?? point.t);
+  return remainingPresence(seen, Date.now()) ? { point, seen } : null;
 }
 
 async function follow(redis: Redis) {
@@ -69,7 +93,7 @@ async function follow(redis: Redis) {
     if (active !== redis) return;
     let cursor = row?.[0] ?? "0-0";
     latest = parse(row);
-    for (const viewer of viewers) viewer.push(latest, true);
+    for (const viewer of viewers) viewer.push(latest, "snapshot");
     let blocking = true;
     while (active === redis) {
       let next: Row | undefined;
@@ -88,7 +112,7 @@ async function follow(redis: Redis) {
           if (
             active !== redis ||
             !(e instanceof Error) ||
-            !/unsupported|not supported|not allowed|unknown command|NOPERM|disabled/i.test(
+            !/unsupported|not supported|not allowed|unknown command|NOPERM|disabled|command timed out/i.test(
               e.message,
             )
           )
@@ -103,8 +127,14 @@ async function follow(redis: Redis) {
       }
       if (active !== redis || !next) continue;
       cursor = next[0];
+      const previous = latest;
       latest = parse(next);
-      for (const viewer of viewers) viewer.push(latest, false);
+      const event = !latest
+        ? "snapshot"
+        : latest.point.id === previous?.point.id
+          ? "presence"
+          : "reading";
+      for (const viewer of viewers) viewer.push(latest, event);
     }
   } catch {
     if (active !== redis) return;
@@ -132,7 +162,10 @@ export function watchCurrent(push: Listener, fail: () => void) {
   }
   viewers.add(viewer);
   if (latest !== undefined)
-    push(latest && isFresh(latest.t, Date.now()) ? latest : null, true);
+    push(
+      latest && remainingPresence(latest.seen, Date.now()) ? latest : null,
+      "snapshot",
+    );
   return () => {
     viewers.delete(viewer);
     if (!viewers.size) {

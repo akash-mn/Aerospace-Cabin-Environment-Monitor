@@ -1,6 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
-import { appendReading, FRESH_MS, liveWindow } from "@/lib/live";
+import {
+  appendReading,
+  DELAYED_MS,
+  liveWindow,
+  remainingPresence,
+} from "@/lib/live";
 import type { Point } from "@/lib/types";
 
 export type Config = {
@@ -54,16 +59,40 @@ export function useTelemetry() {
       expires = 0,
       timer: ReturnType<typeof setTimeout>,
       socket: WebSocket | undefined,
-      freshness: ReturnType<typeof setTimeout>;
+      current: Point | undefined,
+      expiry: ReturnType<typeof setTimeout>,
+      delayed: ReturnType<typeof setTimeout>,
+      reconnecting: ReturnType<typeof setTimeout> | undefined;
     function clear(reason: string) {
-      clearTimeout(freshness);
+      clearTimeout(expiry);
+      clearTimeout(delayed);
+      clearTimeout(reconnecting);
+      reconnecting = undefined;
+      current = undefined;
       expires = 0;
       setPoints([]);
       setState(reason);
     }
+    function confirm(point: Point, serverTime: number, seen: number) {
+      const remaining = remainingPresence(seen, serverTime);
+      if (!remaining) return clear("Waiting for readings");
+      clearTimeout(expiry);
+      clearTimeout(delayed);
+      clearTimeout(reconnecting);
+      reconnecting = undefined;
+      expires = Date.now() + remaining;
+      expiry = setTimeout(() => {
+        clear("Waiting for readings");
+        // Re-subscribe if a silent transport failure lost the disconnect.
+        socket?.close();
+      }, remaining);
+      const wait = DELAYED_MS - (serverTime - point.t);
+      setState(wait > 0 ? "Connected" : "Delayed");
+      if (wait > 0) delayed = setTimeout(() => setState("Delayed"), wait);
+    }
     function connect() {
       if (stop) return;
-      setState("Connecting");
+      if (!current) setState("Connecting");
       const ws = new WebSocket(
         (location.protocol === "https:" ? "wss://" : "ws://") +
           location.host +
@@ -80,28 +109,31 @@ export function useTelemetry() {
         if (stop || socket !== ws) return;
         try {
           const msg = JSON.parse(e.data);
+          if (!Number.isFinite(msg.serverTime)) throw Error();
+          if (msg.type === "presence") {
+            if (!current || current.id !== msg.id) throw Error();
+            // A pong keeps the link alive. It cannot advance the chart,
+            // change the measurement time or restart paused alarms.
+            return confirm(current, msg.serverTime, msg.seen);
+          }
           if (msg.type !== "snapshot" && msg.type !== "reading") throw Error();
           const readings: Point[] =
             msg.type === "snapshot" ? msg.readings : [msg.reading];
-          if (!Array.isArray(readings) || !Number.isFinite(msg.serverTime))
-            throw Error();
+          if (!Array.isArray(readings)) throw Error();
           attempt = 0;
-          const [next] = liveWindow(readings, msg.serverTime);
+          const [next] = liveWindow(readings, msg.serverTime, msg.seen);
           if (!next) return clear("Waiting for readings");
           if (!Array.isArray(next.probes) || next.probes.length !== 4)
             throw Error();
-          const remaining = FRESH_MS - (msg.serverTime - next.t);
-          if (remaining <= 0) return clear("Waiting for readings");
-          clearTimeout(freshness);
-          expires = Date.now() + remaining;
-          freshness = setTimeout(
-            () => clear("Waiting for readings"),
-            remaining,
-          );
-          setPoints((old) =>
-            msg.type === "snapshot" ? [next] : appendReading(old, next),
-          );
-          setState("Connected");
+          if (
+            current &&
+            next.id !== current.id &&
+            appendReading([current], next).at(-1) !== next
+          )
+            return;
+          current = next;
+          confirm(next, msg.serverTime, msg.seen ?? next.t);
+          setPoints((old) => appendReading(old, next));
         } catch {
           clear("Disconnected");
           ws.close();
@@ -110,7 +142,12 @@ export function useTelemetry() {
       ws.onclose = () => {
         clearTimeout(timeout);
         if (stop || socket !== ws) return;
-        clear("Disconnected");
+        // The viewer and ESP32 use separate sockets. A brief viewer reconnect
+        // should not unmount the cabin. An empty snapshot still clears it.
+        if (current) {
+          clearTimeout(delayed);
+          reconnecting ??= setTimeout(() => setState("Reconnecting"), 1200);
+        } else clear("Disconnected");
         timer = setTimeout(connect, Math.min(10000, 300 * 2 ** attempt++));
       };
     }
@@ -136,7 +173,9 @@ export function useTelemetry() {
       window.removeEventListener("online", resume);
       document.removeEventListener("visibilitychange", resume);
       clearTimeout(timer);
-      clearTimeout(freshness);
+      clearTimeout(expiry);
+      clearTimeout(delayed);
+      clearTimeout(reconnecting);
       socket?.close();
     };
   }, [config]);
