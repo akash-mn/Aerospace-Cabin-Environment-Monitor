@@ -1,20 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FRESH_MS, liveWindow } from "../lib/live";
+import {
+  FRESH_MS,
+  liveWindow,
+  appendReading,
+  isSensorReading,
+} from "../lib/live";
 import { decode } from "../lib/server/frames";
 import { localDashboardRequest } from "../scripts/local-browser";
 import sample from "./fixture.json";
 
-test("live snapshot includes only contiguous fresh data from the current run", () => {
+test("live snapshot includes at most one fresh reading", () => {
   const now = 100000;
   const point = (age: number, run = 1) =>
     decode({ ...sample, run }, 2, now - age, "", 0)!;
   const series = [point(20000), point(6000, 2), point(4000), point(2000)];
   assert.deepEqual(liveWindow([], now), []);
-  assert.deepEqual(liveWindow(series, now), series.slice(-2));
+  assert.deepEqual(liveWindow(series, now), series.slice(-1));
   assert.deepEqual(
     liveWindow([point(20000), ...series.slice(-2)], now),
-    series.slice(-2),
+    series.slice(-1),
   );
   assert.deepEqual(liveWindow([point(FRESH_MS + 1)], now), []);
   assert.deepEqual(liveWindow([point(-500)], now), []);
@@ -62,4 +67,34 @@ test("only a direct same-origin loopback dashboard gets local tools", () => {
   ]) {
     assert(!request({ [h]: "outside.example" }), h);
   }
+});
+
+test("sensor resets, late frames and expired gaps cannot restore previous charts", () => {
+  const p = (t: number, seq: number, run = 1, boot = sample.boot) =>
+    decode({ ...sample, mode: "sensors", run, seq, boot }, 2, t, "", 0)!;
+  const series = [p(1000, 1), p(3000, 2)];
+  assert.deepEqual(appendReading([series[0]], series[1]), series);
+  assert.equal(appendReading(series, p(4000, 2)), series);
+  assert.equal(appendReading(series, p(4000, 1)), series);
+  assert.equal(appendReading(series, p(500, 3)), series);
+  for (const fresh of [
+    p(10000, 3),
+    p(5000, 3, 2),
+    p(5000, 1, 1, "1111111111111111"),
+  ]) {
+    assert.deepEqual(appendReading(series, fresh), [fresh]);
+  }
+  assert(isSensorReading(series[0]));
+  assert(!isSensorReading(decode(sample, 2, 1000, "", 0)!));
+  assert(
+    !isSensorReading(
+      decode(
+        { ...sample, mode: "sensors", device: "serial-aerosense-01" },
+        2,
+        1000,
+        "",
+        0,
+      )!,
+    ),
+  );
 });

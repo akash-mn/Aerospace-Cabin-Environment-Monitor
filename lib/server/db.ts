@@ -8,7 +8,12 @@ export function pgConfig(
   value: string,
   ca = process.env.AIVEN_CA_CERT,
 ): PoolConfig {
-  const u = new URL(value);
+  const u = new URL(value.trim());
+  ca = ca
+    ?.trim()
+    .replace(/^"|"$/g, "")
+    .replace(/\\r\\n|\\n|\r\n/g, "\n")
+    .trim();
   if (!["postgresql:", "postgres:"].includes(u.protocol))
     throw new Error("PostgreSQL URL required");
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
@@ -20,7 +25,7 @@ export function pgConfig(
     password: decodeURIComponent(u.password),
     database: decodeURIComponent(u.pathname.slice(1)),
     max: 3,
-    connectionTimeoutMillis: 4500,
+    connectionTimeoutMillis: 8000,
     statement_timeout: 7000,
     idleTimeoutMillis: 12000,
     allowExitOnIdle: true,
@@ -30,7 +35,7 @@ export function pgConfig(
         ? false
         : {
             rejectUnauthorized: true,
-            ...(ca ? { ca: ca.replace(/\\n/g, "\n") } : {}),
+            ...(ca ? { ca } : {}),
           },
   };
   if (!local && u.hostname.endsWith(".aivencloud.com") && !ca)

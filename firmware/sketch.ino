@@ -23,7 +23,9 @@
  *   net      Report this boot's network stage, sends and acknowledgements without any keys.
  *   reset    Restart this run. Other commands are mute, json and help.
  *
- * Optional WSS connection. Revoke the previously shared keys on the server first.
+ * Start Simulation publishes the four DHT22 sliders in sensors mode.
+ * Set websocketToken only in a private copy with a fresh simulator-only key.
+ * The hosted dashboard ignores accelerated scenarios.
  * Leave websocketToken empty in shared code. For serial provisioning, enter one
  * command per boot with a fresh, write-only device token, without brackets.
  *   legacy <token>   /api/ws            Front probe only, sensors mode only.
@@ -58,7 +60,7 @@
 #include <freertos/task.h>
 #include <freertos/queue.h>
 
-static const char HOST[] = "aerospace-cabin-environment-monitor.vercel.app";
+static const char HOST[] = "aerospace-cabin-environment-monitor-zeta.vercel.app";
 static const char PATH_WS[] = "/api/ws";
 static const char PATH_V2[] = "/api/aerosense/ws";
 
@@ -609,12 +611,13 @@ CabinSocket socketClient;
 QueueHandle_t txQ = nullptr;
 bool linkStarted = false, legacy = false;
 char credential[129] = {};
-std::atomic<bool> online{false};
+std::atomic<bool> online{false}, firstReading{false};
 unsigned long authAt = 0;
 bool waitingAuth = false, authDenied = false;
 static const unsigned long AUTH_TIMEOUT_MS = 10000;
 void blockTelemetry() {
   online = false;
+  firstReading = false;
   waitingAuth = false;
   if (txQ) xQueueReset(txQ);
 }
@@ -661,6 +664,7 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
       waitingAuth = false;
       netStage = "AUTHENTICATED";
       online = true;
+      if (!legacy) firstReading = true;
       Serial.println("[WS] AUTH_OK");
     } else if (!legacy && online && len >= 5 && len <= 14 && memcmp(data, "ACK ", 4) == 0) {
       char id[11] = {};
@@ -670,6 +674,9 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
         netStage = "DB_ACK";
         Serial.printf("[WS] DB ACK seq=%s\n", id);
       }
+    } else if (!legacy && online && len == 12 && memcmp(data, "ARCHIVE_FULL", 12) == 0) {
+      netStage = "ARCHIVE_FULL";
+      Serial.println("[WS] Live only. Archive queue full. Check PostgreSQL.");
     } else if (!legacy && online && len >= 10 && len <= 19 && memcmp(data, "BUFFERED ", 9) == 0) {
       for (size_t i = 9; i < len; ++i)
         if (data[i] < '0' || data[i] > '9') return;
@@ -743,7 +750,7 @@ void sender(void *) {
 #else
       socketClient.beginSslWithBundle(HOST, 443, path, roots, protocol);
 #endif
-      socketClient.setReconnectInterval(5000);
+      socketClient.setReconnectInterval(1200);
       socketClient.enableHeartbeat(15000, 3000, 2);
       started = true;
       netStage = "READY";
@@ -1066,6 +1073,13 @@ void loop() {
   const unsigned long now = millis();
   if (beeping && now - beepAt >= 300) quiet();
   unsigned long elapsed = now - sampledAt;
+  // Only the sensor task reads fullFrame. After AUTH_OK, publish this boot's
+  // current sample right away unless the next capture is almost due.
+  if (firstReading.exchange(false) && online && cabin.mode == MANUAL &&
+      cabin.sec >= 0 && fullFrame.used && !fullFrame.overflow &&
+      elapsed < PERIOD_MS - 600) {
+    xQueueOverwrite(txQ, &fullFrame);
+  }
   if (elapsed >= PERIOD_MS) {
     sampledAt = now;
     capture(now, elapsed);

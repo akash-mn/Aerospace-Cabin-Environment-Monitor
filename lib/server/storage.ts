@@ -1,4 +1,5 @@
 import { cache, db } from "./db";
+import { archiveIssue, ensureArchive } from "./archive";
 import type { Point, RunSummary } from "../types";
 export const STREAM = "aerosense:{v2}:recent";
 const PENDING = "aerosense:{v2}:pending";
@@ -8,7 +9,7 @@ const append = `
 if redis.call("EXISTS",KEYS[4])==1 then return 0 end
 local prev=redis.call("HGET",KEYS[3],ARGV[1])
 if not prev then
- if ARGV[4]=="yes" and redis.call("ZCARD",KEYS[2])>=10000 then return redis.error_reply("archive backlog full") end
+ if ARGV[4]=="yes" and redis.call("ZCARD",KEYS[2])>=10000 then return -1 end
  redis.call("XADD",KEYS[1],"MAXLEN",600,"*","data",ARGV[2])
  if ARGV[4]=="yes" then
    redis.call("ZADD",KEYS[2],ARGV[3],ARGV[1])
@@ -18,11 +19,22 @@ end
 redis.call("SET",KEYS[4],"1","EX",1200)
 return 1`;
 let retryAfter = 0;
+let writing = false;
 export async function flush() {
   const r = cache();
-  const ids = await r.zrange(PENDING, "0", "99");
+  // Concurrent Vercel workers may drain the same batch. Fetch IDs and
+  // payloads atomically, then remove them only after the SQL commit.
+  const [ids, data] = (await r.eval(
+    `
+    local ids=redis.call("ZRANGE",KEYS[1],0,99)
+    if #ids==0 then return {ids,{}} end
+    return {ids,redis.call("HMGET",KEYS[2],unpack(ids))}`,
+    2,
+    PENDING,
+    PAYLOADS,
+  )) as [string[], string[]];
   if (!ids.length) return;
-  const data = await r.hmget(PAYLOADS, ...ids);
+  await ensureArchive();
   if (data.some((s) => !s)) throw Error("Invalid archive entry");
   await db().query(
     `INSERT INTO aerosense_samples (id,session_id,received_ms,sample)
@@ -41,7 +53,7 @@ export async function flush() {
 export async function writePoint(point: Point) {
   const archive = !!process.env.DATABASE_URL;
   const r = cache();
-  await r.eval(
+  const added = await r.eval(
     append,
     4,
     STREAM,
@@ -54,16 +66,21 @@ export async function writePoint(point: Point) {
     archive ? "yes" : "no",
   );
   if (!archive) return "cache";
-  if (Date.now() < retryAfter) return "pending";
+  // A slow database must not exhaust the WebSocket's in-flight frame limit.
+  // New samples are already in Redis and will drain on a subsequent flush.
+  if (writing || Date.now() < retryAfter)
+    return added === -1 ? "full" : "pending";
+  writing = true;
   try {
     await flush();
+    if (added === -1) return "full";
     return (await r.hexists(PAYLOADS, point.id)) ? "pending" : "stored";
-  } catch {
+  } catch (e) {
     retryAfter = Date.now() + 15000;
-    console.warn(
-      "[AeroSense] PostgreSQL write pending. Retrying on next sensor activity.",
-    );
-    return "pending";
+    console.warn("[AeroSense] PostgreSQL write pending.", archiveIssue(e));
+    return added === -1 ? "full" : "pending";
+  } finally {
+    writing = false;
   }
 }
 export async function pending() {

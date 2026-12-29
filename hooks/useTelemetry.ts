@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { FRESH_MS } from "@/lib/live";
+import { appendReading, FRESH_MS, liveWindow } from "@/lib/live";
 import type { Point } from "@/lib/types";
 
 export type Config = {
@@ -12,7 +12,6 @@ export type Config = {
 export function useTelemetry() {
   const [config, setConfig] = useState<Config>();
   const [state, setState] = useState("Connecting");
-  const [pending, setPending] = useState(0);
   const [points, setPoints] = useState<Point[]>([]);
 
   useEffect(() => {
@@ -45,7 +44,6 @@ export function useTelemetry() {
   }, []);
   useEffect(() => {
     setPoints([]);
-    setPending(0);
     if (!config) return;
     if (!config.enabled) {
       setState("Device feed unconfigured");
@@ -53,9 +51,16 @@ export function useTelemetry() {
     }
     let stop = false,
       attempt = 0,
+      expires = 0,
       timer: ReturnType<typeof setTimeout>,
-      socket: WebSocket,
+      socket: WebSocket | undefined,
       freshness: ReturnType<typeof setTimeout>;
+    function clear(reason: string) {
+      clearTimeout(freshness);
+      expires = 0;
+      setPoints([]);
+      setState(reason);
+    }
     function connect() {
       if (stop) return;
       setState("Connecting");
@@ -67,69 +72,73 @@ export function useTelemetry() {
       socket = ws;
       const timeout = setTimeout(() => ws.close(), 12000);
       ws.onopen = () => {
-        if (!stop) ws.send(JSON.stringify({ type: "subscribe" }));
+        if (!stop && ws === socket)
+          ws.send(JSON.stringify({ type: "subscribe" }));
       };
       ws.onmessage = (e) => {
         clearTimeout(timeout);
-        if (stop) return;
+        if (stop || socket !== ws) return;
         try {
           const msg = JSON.parse(e.data);
           if (msg.type !== "snapshot" && msg.type !== "reading") throw Error();
           const readings: Point[] =
             msg.type === "snapshot" ? msg.readings : [msg.reading];
-          if (!Array.isArray(readings)) throw Error();
-          if (!readings.length) {
-            // Keep already displayed values labeled stale during reconnects.
-            attempt = 0;
-            setPending(msg.backlog ?? 0);
-            setState("Waiting for readings");
-            return;
-          }
-          attempt = 0;
-          const newest = readings.at(-1)!;
-          if (
-            !Number.isFinite(newest.t) ||
-            !Array.isArray(newest.probes) ||
-            newest.probes.length !== 4
-          )
+          if (!Array.isArray(readings) || !Number.isFinite(msg.serverTime))
             throw Error();
-          const age = (msg.serverTime ?? Date.now()) - newest.t;
+          attempt = 0;
+          const [next] = liveWindow(readings, msg.serverTime);
+          if (!next) return clear("Waiting for readings");
+          if (!Array.isArray(next.probes) || next.probes.length !== 4)
+            throw Error();
+          const remaining = FRESH_MS - (msg.serverTime - next.t);
+          if (remaining <= 0) return clear("Waiting for readings");
           clearTimeout(freshness);
-          if (age >= 0 && age <= FRESH_MS) {
-            setState("Connected");
-            freshness = setTimeout(
-              () => setState("Stale data"),
-              FRESH_MS - age,
-            );
-          } else setState("Stale data");
-          setPoints((old) => {
-            const rows =
-              msg.type === "snapshot" ? readings : [...old, ...readings];
-            const run = rows.filter((x) => x.session === newest.session);
-            return Array.from(
-              new Map(run.map((row) => [row.id, row])).values(),
-            ).slice(-600);
-          });
-          setPending(msg.backlog ?? 0);
+          expires = Date.now() + remaining;
+          freshness = setTimeout(
+            () => clear("Waiting for readings"),
+            remaining,
+          );
+          setPoints((old) =>
+            msg.type === "snapshot" ? [next] : appendReading(old, next),
+          );
+          setState("Connected");
         } catch {
+          clear("Disconnected");
           ws.close();
         }
       };
       ws.onclose = () => {
         clearTimeout(timeout);
-        if (stop) return;
-        clearTimeout(freshness);
-        setState("Disconnected");
-        timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** attempt++));
+        if (stop || socket !== ws) return;
+        clear("Disconnected");
+        timer = setTimeout(connect, Math.min(10000, 300 * 2 ** attempt++));
       };
     }
+    function resume() {
+      if (document.hidden) return;
+      if (expires && Date.now() >= expires) clear("Waiting for readings");
+      if (!socket || socket.readyState >= WebSocket.CLOSING) {
+        clearTimeout(timer);
+        connect();
+      }
+    }
+    function offline() {
+      clear("Disconnected");
+      socket?.close();
+    }
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
     connect();
     return () => {
       stop = true;
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
       clearTimeout(timer);
       clearTimeout(freshness);
       socket?.close();
     };
   }, [config]);
-  return { config, state, pending, points };
+  return { config, state, points };
 }

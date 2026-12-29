@@ -5,10 +5,11 @@ import { decode } from "./server/frames";
 import { cache } from "./server/db";
 import { STREAM, writePoint, pending } from "./server/storage";
 import { notify } from "./server/webhook";
-import { liveWindow, isFresh } from "./live";
-import type { Point } from "./types";
+import { isSensorReading } from "./live";
+import { publish, watchCurrent, writer } from "./server/current";
+import { SERIAL_TEST_DEVICE, type Point } from "./types";
 
-type Feed = "live" | "compact" | "full";
+type Feed = "compact" | "full";
 const clients = new Map<WebSocket, Feed>();
 const legacy = (p: Point) => (p.probes[0] ? { t: p.t, ...p.probes[0] } : null);
 function send(ws: WebSocket, payload: unknown) {
@@ -33,7 +34,6 @@ async function poll() {
       cursor = row[0];
       const point = parse(row);
       for (const [ws, feed] of clients) {
-        if (feed === "live" && !isFresh(point.t, Date.now())) continue;
         if (feed === "compact") {
           const reading = legacy(point);
           if (reading && reading.dew != null)
@@ -70,7 +70,7 @@ async function subscribe(ws: WebSocket, feed: Feed) {
         }
       : {
           type: "snapshot",
-          readings: feed === "live" ? liveWindow(samples, Date.now()) : samples,
+          readings: samples,
           backlog,
           archive: !!process.env.DATABASE_URL,
         },
@@ -86,22 +86,34 @@ export function registerTelemetrySocket(
   ws: WebSocket,
   version: 1 | 2 = 1,
   onDevice?: (event: string) => void,
+  allowLabFrames = false,
 ) {
   if (!enabled()) {
     ws.close(1013, "Telemetry is unconfigured");
     return;
   }
+  const link = writer();
+  let unsubscribe: (() => void) | undefined;
   const start = Date.now(),
     session = "legacy:" + randomUUID();
   let role: "device" | "reader" | undefined,
     last = 0,
-    inFlight = 0;
+    inFlight = 0,
+    serialTest = false;
   const expire = setTimeout(
     () => ws.close(1008, "Authentication required"),
     10000,
   );
   function clean() {
     clearTimeout(expire);
+    unsubscribe?.();
+    unsubscribe = undefined;
+    if (role === "device" && last && !serialTest) {
+      last = 0;
+      void publish(link).catch(() =>
+        console.warn("[AeroSense] Waiting for live expiry"),
+      );
+    }
     clients.delete(ws);
     if (!clients.size) clearTimeout(timer);
   }
@@ -128,12 +140,29 @@ export function registerTelemetrySocket(
         version === 2 &&
         message?.type === "subscribe" &&
         Object.keys(message).length === 1;
-      if (live || (message?.type === "subscribe" && canRead(message.token))) {
+      if (live) {
         role = "reader";
-        void subscribe(
-          ws,
-          live ? "live" : version === 1 ? "compact" : "full",
-        ).catch(() => ws.close(1011, "Cannot read telemetry"));
+        try {
+          unsubscribe = watchCurrent(
+            (point, initial) =>
+              send(
+                ws,
+                initial || !point
+                  ? { type: "snapshot", readings: point ? [point] : [] }
+                  : { type: "reading", reading: point },
+              ),
+            () => ws.close(1011, "Live cache unavailable"),
+          );
+        } catch {
+          ws.close(1011, "Live cache unavailable");
+        }
+        return;
+      }
+      if (message?.type === "subscribe" && canRead(message.token)) {
+        role = "reader";
+        void subscribe(ws, version === 1 ? "compact" : "full").catch(() =>
+          ws.close(1011, "Cannot read telemetry"),
+        );
         return;
       }
       if (message?.type === "auth" && validDevice(message.token, version)) {
@@ -157,13 +186,25 @@ export function registerTelemetrySocket(
       return;
     }
     const first = last === 0;
+    // A one-shot loopback serial test intentionally closes after its ACK.
+    serialTest = allowLabFrames && p.board?.device === SERIAL_TEST_DEVICE;
     last = now;
     inFlight++;
+    // Publish independently. A slow Aiven connection or a full retry queue
+    // must never delay a sensor change on the dashboard.
+    void publish(
+      link,
+      allowLabFrames || isSensorReading(p) ? p : undefined,
+    ).catch(() => ws.close(1011, "Live cache unavailable"));
     void writePoint(p)
       .then((state) => {
         if (first) onDevice?.("First reading received (" + state + ").");
         if (version === 2 && ws.readyState === WebSocket.OPEN)
-          ws.send((state === "stored" ? "ACK " : "BUFFERED ") + message.seq);
+          ws.send(
+            state === "full"
+              ? "ARCHIVE_FULL"
+              : (state === "stored" ? "ACK " : "BUFFERED ") + message.seq,
+          );
         void notify(p).catch(() =>
           console.warn("[AeroSense] Notification failed"),
         );

@@ -17,6 +17,7 @@ import { useAlarm } from "@/hooks/useAlarm";
 import { useTelemetry } from "@/hooks/useTelemetry";
 import { LiveCabin, deviceMode } from "./aero/LiveCabin";
 import { History } from "./aero/Archive";
+import { SensorArchive } from "./aero/SensorArchive";
 import { analyze } from "@/lib/analysis";
 import {
   describe,
@@ -40,7 +41,7 @@ export default function Dashboard() {
   const [sound, setSound] = useState(true);
   const [ack, setAck] = useState("");
   const [history, setHistory] = useState(false);
-  const { points, state, config, pending } = useTelemetry();
+  const { points, state, config } = useTelemetry();
   const a = useMemo(() => (points.length ? analyze(points) : null), [points]);
   const active = a?.p.legacy ? 0 : channel;
   const readings = useMemo(
@@ -51,7 +52,7 @@ export default function Dashboard() {
   const status = a ? describe(a) : null;
   const serialTest = a?.p.board?.device === SERIAL_TEST_DEVICE;
   const connected = !!a && !serialTest && state === "Connected";
-  const stale = !!a && !connected;
+  const stale = serialTest;
   const cause = a && status?.alert ? a.p.session + ":" + status.code : "";
   useEffect(() => {
     if (!cause) setAck("");
@@ -148,9 +149,7 @@ export default function Dashboard() {
               ? "Waiting for the first reading"
               : serialTest
                 ? "Wokwi serial test"
-                : stale
-                  ? "No new cabin readings"
-                  : status.title}
+                : status.title}
           </h1>
           {status && !stale && (
             <div
@@ -164,22 +163,15 @@ export default function Dashboard() {
               <span className="truncate">{status.detail}</span>
             </div>
           )}
-          {stale && (
+          {serialTest && (
             <p role="status" className="mt-3 text-sm text-amber-100">
-              {serialTest
-                ? "Manual sample received. Waiting for a live ESP32 connection."
-                : "Showing the last readings. Forecasts and alarms are paused."}
-            </p>
-          )}
-          {pending > 0 && (
-            <p className="mt-3 text-sm text-amber-100">
-              {pending} samples awaiting PostgreSQL.
+              Manual sample received. Waiting for a live ESP32 connection.
             </p>
           )}
         </section>
 
         {latest && a && LIMITS && (
-          <>
+          <section key={a.p.session} aria-label="Current readings">
             {!a.p.legacy && (
               <div className="aero row mt-6">
                 <div className="switch" role="group" aria-label="Gauge channel">
@@ -383,21 +375,16 @@ export default function Dashboard() {
                   Data source
                 </h2>
                 <p className="mt-1 text-sm text-white/60">
-                  {serialTest
-                    ? "Manual serial test"
-                    : stale
-                      ? "Last received"
-                      : "Live"}{" "}
-                  · Wokwi WebSocket · {a.p.board?.device ?? "ESP32"} ·{" "}
-                  {deviceMode(a)}. Charts show the last {readings.length}{" "}
-                  samples.{" "}
+                  {serialTest ? "Manual serial test" : "Live"} · Wokwi WebSocket
+                  · {a.p.board?.device ?? "ESP32"} · {deviceMode(a)}. Charts
+                  show the last {readings.length} samples.{" "}
                   {config?.archive
                     ? "PostgreSQL archive configured."
                     : "Redis only."}
                 </p>
               </section>
             </div>
-          </>
+          </section>
         )}
 
         {!latest && state === "Device feed unconfigured" && (
@@ -411,6 +398,7 @@ export default function Dashboard() {
               Can’t reach the telemetry server. Retrying automatically.
             </p>
           )}
+        {config?.archive && <SensorArchive />}
         {config?.history && (
           <div className="aero mt-5">
             <button

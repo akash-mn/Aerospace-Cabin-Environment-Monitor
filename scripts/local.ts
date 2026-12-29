@@ -36,8 +36,11 @@ async function serve() {
       return;
     }
     ws.handleUpgrade(req, socket, head, (s) =>
-      registerTelemetrySocket(s, v, (event) =>
-        console.log("[AeroSense] v" + v, event),
+      registerTelemetrySocket(
+        s,
+        v,
+        (event) => console.log("[AeroSense] v" + v, event),
+        true,
       ),
     );
   });

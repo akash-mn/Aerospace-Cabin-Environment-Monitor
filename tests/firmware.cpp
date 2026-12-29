@@ -98,8 +98,12 @@ int main(int argc, char**){
   EXPECT(!strcmp(netStage.load(),"AUTH_TIMEOUT"));
   wsEvent(WStype_CONNECTED,nullptr,0);
   EXPECT(!strcmp(netStage.load(),"AUTH")&&upgradeStatus==101);
-  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();
-  EXPECT(online&&queued&&!strcmp(netStage.load(),"AUTHENTICATED"));
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);
+  const auto authSeq=seqID;
+  loop();
+  EXPECT(online&&queued&&seqID==authSeq&&!strcmp(netStage.load(),"AUTHENTICATED"));
+  EXPECT(!strcmp((const char*)qmem,fullFrame.text));
+  EXPECT(!strcmp(HOST,"aerospace-cabin-environment-monitor-zeta.vercel.app"));
   wsEvent(WStype_TEXT,(uint8_t*)"BUFFERED x",10);
   EXPECT(bufferedReplies==0);
   wsEvent(WStype_TEXT,(uint8_t*)"BUFFERED 3",10);

@@ -1,3 +1,4 @@
+import { csvHeader, csvRow } from "./csv";
 import type { Analysis } from "./analysis";
 import { clock, modeNames, phaseNames } from "./types";
 function save(blob: Blob, file: string) {
@@ -9,97 +10,9 @@ function save(blob: Blob, file: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-function csvCell(v: unknown) {
-  if (v == null) return "";
-  const s = (typeof v === "string" && /^[=+@-]/.test(v) ? "'" : "") + String(v);
-  return '"' + s.replaceAll('"', '""') + '"';
-}
 export function downloadCsv(a: Analysis, source: string) {
-  const keys = ["front", "mid", "rear_a", "rear_b"].flatMap((n) =>
-    ["c", "rh", "dew_c"].map((k) => n + "_" + k),
-  );
-  const rows = [
-    [
-      "source",
-      "session",
-      "sample_id",
-      "received_utc",
-      "seconds",
-      "phase",
-      "mode",
-      ...keys,
-      "front_rear_mean_c",
-      "pressure_pa",
-      "cabin_alt_ft",
-      "wall_c",
-      "margin_c",
-      "trim_deg",
-      "target_c",
-      "min_c",
-      "max_c",
-      "min_rh",
-      "max_rh",
-      "temp_split",
-      "rh_split",
-      "issues",
-      "device",
-      "run",
-      "seq",
-      "uptime_ms",
-      "status",
-      "rear_state",
-      "rate_c_min",
-      "eta_s",
-      "above_s",
-      "return_s",
-      "sd_ready",
-      "pwm_ready",
-      "pid_closed",
-      "heat_load",
-      "rear_stale",
-    ],
-    ...a.items.map(({ point: p, d }) => [
-      source,
-      p.session,
-      p.id,
-      new Date(p.t).toISOString(),
-      p.sec,
-      p.phase,
-      p.mode,
-      ...p.probes.flatMap((q) => [q?.temp, q?.hum, q?.dew]),
-      d.avg,
-      p.pressure,
-      d.alt,
-      p.surface,
-      d.margin,
-      p.trim,
-      p.limits.targetC,
-      p.limits.minC,
-      p.limits.maxC,
-      p.limits.minRH,
-      p.limits.maxRH,
-      d.split,
-      d.rhSplit,
-      d.issues.join(" | "),
-      p.board?.device,
-      p.board?.run,
-      p.board?.seq,
-      p.board?.uptimeMs,
-      p.board?.status,
-      p.edge?.state,
-      p.edge?.rateCMin,
-      p.edge?.etaS,
-      p.edge?.aboveS,
-      p.edge?.recoveryS,
-      p.sd,
-      p.pwm,
-      p.board?.pidClosedLoop,
-      p.load,
-      p.board?.flags.stale,
-    ]),
-  ];
   save(
-    new Blob([rows.map((r) => r.map(csvCell).join(",")).join("\r\n")], {
+    new Blob([csvHeader, ...a.items.map((item) => csvRow(item, source))], {
       type: "text/csv;charset=utf-8",
     }),
     "AeroSense-" + a.p.mode + "-" + a.p.sec + ".csv",
