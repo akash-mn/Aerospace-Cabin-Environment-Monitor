@@ -13,33 +13,20 @@ import { Sensors, Events, Performance } from "./Diagnostics";
 import { Trends } from "./Trends";
 import { Downloads } from "./Downloads";
 
-function Archive({
-  token,
-  onOpen,
-  ready,
-}: {
-  token: string;
-  onOpen: (points: Point[]) => void;
-  ready?: boolean;
-}) {
+function Archive({ onOpen }: { onOpen: (points: Point[]) => void }) {
   const [runs, setRuns] = useState<RunSummary[]>([]),
     [message, setMessage] = useState("Loading archive…"),
     [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!ready) {
-      setMessage("PostgreSQL archive is not configured.");
-      return;
-    }
     const abort = new AbortController();
     fetch("/api/history", {
-      headers: { Authorization: "Bearer " + token },
       signal: abort.signal,
     })
       .then(async (r) => {
         if (!r.ok) {
           setMessage(
             r.status === 401
-              ? "Enter your read-only token above."
+              ? "Open the local dashboard to view saved runs."
               : "Archive unavailable. Check PostgreSQL and the migration.",
           );
           return;
@@ -52,7 +39,7 @@ function Archive({
         if (!abort.signal.aborted) setMessage("Could not load sessions.");
       });
     return () => abort.abort();
-  }, [token, ready]);
+  }, []);
   async function open(run: RunSummary) {
     setBusy(true);
     try {
@@ -69,7 +56,7 @@ function Archive({
             encodeURIComponent(run.session) +
             "&offset=" +
             i,
-          { headers: { Authorization: "Bearer " + token } },
+          { cache: "no-store" },
         );
         if (!res.ok) throw Error();
         all.push(...(await res.json()));
@@ -105,7 +92,7 @@ function Archive({
   );
 }
 
-export function History({ token }: { token: string }) {
+export function History() {
   const [points, change] = useState<Point[]>([]);
   const [count, seek] = useState(0);
   const a = useMemo(
@@ -120,8 +107,6 @@ export function History({ token }: { token: string }) {
       </h2>
       {!a ? (
         <Archive
-          token={token}
-          ready
           onOpen={(data) => {
             change(data);
             seek(data.length);

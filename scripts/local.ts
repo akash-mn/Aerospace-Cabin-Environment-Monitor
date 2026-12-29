@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { localDashboardRequest } from "./local-browser";
 import { createServer } from "node:http";
 import next from "next";
 import { WebSocketServer } from "ws";
@@ -6,6 +8,9 @@ import { existsSync } from "node:fs";
 import { enabled } from "../lib/server/access";
 async function serve() {
   if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+  // A local-only operator key stays within this process. Browser subscriptions
+  // and device authentication never use it.
+  process.env.AERO_READ_TOKEN ||= randomBytes(32).toString("hex");
   const port = Number(process.env.PORT || 3000);
   const app = next({ dev: false, hostname: "127.0.0.1", port });
   await app.prepare();
@@ -18,6 +23,9 @@ async function serve() {
       res.end();
       return;
     }
+    if (localDashboardRequest(req, req.socket.remoteAddress, port)) {
+      req.headers.authorization = "Bearer " + process.env.AERO_READ_TOKEN;
+    }
     void handle(req, res);
   });
   server.on("upgrade", (req, socket, head) => {
@@ -27,7 +35,11 @@ async function serve() {
       socket.destroy();
       return;
     }
-    ws.handleUpgrade(req, socket, head, (s) => registerTelemetrySocket(s, v));
+    ws.handleUpgrade(req, socket, head, (s) =>
+      registerTelemetrySocket(s, v, (event) =>
+        console.log("[AeroSense] v" + v, event),
+      ),
+    );
   });
   server.on("newListener", (event, listener) => {
     if (event === "upgrade" && server.listenerCount("upgrade"))

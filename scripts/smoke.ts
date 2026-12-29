@@ -52,13 +52,13 @@ async function main() {
       client.terminate();
     }
   }
-  async function liveCount() {
+  async function liveCount(tryWrite = false) {
     const client = new WebSocket(endpoint);
     const deadline = setTimeout(() => client.terminate(), 5000);
     try {
       const frame = await new Promise<string>((resolve, reject) => {
         client.once("open", () =>
-          client.send(JSON.stringify({ type: "subscribe", token: reader })),
+          client.send(JSON.stringify({ type: "subscribe" })),
         );
         client.once("error", reject);
         client.once("close", () =>
@@ -68,6 +68,13 @@ async function main() {
       });
       const snapshot = JSON.parse(frame);
       assert.equal(snapshot.type, "snapshot");
+      if (tryWrite) {
+        const closed = new Promise<number>((resolve) =>
+          client.once("close", resolve),
+        );
+        client.send(JSON.stringify(body));
+        assert.equal(await closed, 1008, "Live subscribers cannot publish");
+      }
       return snapshot.readings.filter(
         (p: { session: string }) => p.session === session,
       ).length;
@@ -81,7 +88,11 @@ async function main() {
   await expectDenied({ type: "auth", token: reader });
   if (process.env.TELEMETRY_WS_TOKEN)
     await expectDenied({ type: "auth", token: process.env.TELEMETRY_WS_TOKEN });
-  await expectDenied({ type: "subscribe" });
+  await expectDenied({ type: "subscribe", token: "" });
+  await expectDenied({
+    type: "subscribe",
+    token: randomBytes(32).toString("hex"),
+  });
   await expectDenied({ type: "subscribe", token: key });
   await expectDenied(body);
   assert.equal((await fetch(history)).status, 401);
@@ -90,13 +101,11 @@ async function main() {
       .status,
     401,
   );
+  assert.equal(await liveCount(true), 0);
   const before = await fetch(history, auth);
   assert.equal(before.status, 200);
   assert.deepEqual(await before.json(), []);
-  assert.equal(await liveCount(), 0);
-  console.log(
-    "Unauthenticated and wrong-role clients blocked. No samples archived.",
-  );
+  console.log("Tokenless subscriptions enabled. Unauthorized writes blocked.");
   const socket = new WebSocket(endpoint);
   const replies: string[] = [];
   socket.on("message", (s) => replies.push(s.toString()));

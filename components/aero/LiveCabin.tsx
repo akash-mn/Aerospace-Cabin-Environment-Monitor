@@ -28,7 +28,6 @@ type Props = {
   stale: boolean;
   channel: number;
   select: (i: number) => void;
-  token: string;
   copilot: boolean;
 };
 const seconds = (n?: number | null) => (n == null ? "—" : n + " s");
@@ -39,14 +38,7 @@ export function deviceMode(a: Analysis) {
       ? "DHT22 sensors"
       : "ESP32 test · " + modeNames[a.p.mode];
 }
-export function LiveCabin({
-  a,
-  stale,
-  channel,
-  select,
-  token,
-  copilot,
-}: Props) {
+export function LiveCabin({ a, stale, channel, select, copilot }: Props) {
   const { p, d } = a,
     b = p.board;
   const [open, setOpen] = useState(false);
@@ -139,7 +131,7 @@ export function LiveCabin({
           {!p.legacy && (
             <>
               <Performance a={a} />
-              <Copilot a={a} stale={stale} token={token} available={copilot} />
+              <Copilot a={a} stale={stale} available={copilot} />
             </>
           )}
           <Events a={a} />

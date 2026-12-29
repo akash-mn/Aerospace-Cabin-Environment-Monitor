@@ -1,12 +1,14 @@
-import { enabled, validReader } from "@/lib/server/access";
+import { enabled, validReader, bearer } from "@/lib/server/access";
 export const dynamic = "force-dynamic";
-export function GET() {
+export function GET(request: Request) {
+  const operator = validReader(bearer(request));
   return Response.json(
     {
       enabled: enabled(),
-      reader: validReader(process.env.AERO_READ_TOKEN),
+      history: operator && !!process.env.DATABASE_URL,
       archive: !!process.env.DATABASE_URL,
-      copilot: !!process.env.GEMINI_API_KEY && !!process.env.GEMINI_MODEL,
+      copilot:
+        operator && !!process.env.GEMINI_API_KEY && !!process.env.GEMINI_MODEL,
     },
     { headers: { "Cache-Control": "no-store" } },
   );

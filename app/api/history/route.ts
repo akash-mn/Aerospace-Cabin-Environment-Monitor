@@ -3,7 +3,7 @@ import { sessions, readRun } from "@/lib/server/storage";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   if (!canRead(bearer(request)))
-    return Response.json({ error: "Reader token required" }, { status: 401 });
+    return Response.json({ error: "Private archive" }, { status: 401 });
   if (!process.env.DATABASE_URL)
     return Response.json({ error: "Archive not configured" }, { status: 503 });
   const query = new URL(request.url).searchParams;

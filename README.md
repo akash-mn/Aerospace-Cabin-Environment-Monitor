@@ -4,13 +4,13 @@ The website waits for authenticated ESP32 transmissions. No browser scenario, sa
 
 ## Connect the four-probe board
 
-1. Start with the [Aiven and Redis settings](#aiven-postgresql-and-redis) below. Configure the same environment for the Vercel deployment that serves the page and the sockets. A review branch leaves the production domain untouched. A preview uses its own hostname and environment. Give it separate test credentials and stores. A preview protected by interactive sign-in cannot accept the ESP32 connection. Use an authorized, reachable host and keep token checks enabled.
-2. Open the dashboard. Enter the website's `AERO_READ_TOKEN` in **Read-only token** and press **Connect**. The page waits with no gauges until a sample arrives. Never paste a write key into the browser.
+1. Run the [local stack](#optional-local-full-stack) and [Cloudflare tunnel](#test-with-cloudflare-on-windows), or configure the [hosted services](#aiven-postgresql-and-redis). Use a reachable host with its own test credentials and stores. An interactive sign-in page on the device route prevents the ESP32 connection.
+2. Open the dashboard. It subscribes automatically without a viewer key. Anyone with the URL can view the live session. The top-left badge stays **Disconnected** until AeroSense receives a fresh reading. Never enter a device secret on the website.
 3. In an Arduino ESP32 Wokwi project, use the three files in [firmware](firmware). Set `HOST` in [sketch.ino](firmware/sketch.ino) to the exact deployed hostname without protocol or path. The checked-in value is the original production domain. For a branch preview replace it in your Wokwi copy and restart the board.
 4. Send `sensors` in the Wokwi Serial Monitor. If the firmware token is empty, on the next line send `v2 YOUR_DEVICE_TOKEN`, replacing only the last word with your fresh `AERO_DEVICE_TOKEN`. Use LF and 115200 baud. Expect `AUTH_OK` and then `DB ACK` or a Redis buffer message. Serial readings by themselves do not mean a connection was established.
 5. Change Rear A on the board. Confirm the raw rear value and the other three independent channels on the site. Change Rear B to agree. Change the surface potentiometer and compare the dew margin with the Serial Monitor. Use P to change phase. The website displays the received phase, limits, trim command, device status and time fields.
 6. The M button cycles firmware tests. For example, `ramp` causes the ESP32 to generate a heat ramp. The website identifies these transmissions as **ESP32 test**. To follow the Wokwi DHT22 sliders again, send `sensors`. The board is virtual in both cases.
-7. Stop the board. The dashboard labels the last readings stale and pauses alarms and forecasts. If you need to change keys or hosts, restart the board before authenticating again.
+7. Stop the board. After 6.5 seconds without a new reading the badge changes to **Disconnected**. The open page labels the last values and pauses alarms and forecasts. Once readings resume the badge returns to **Connected**. Restart the board after changing hosts or keys.
 
 The original glass background, gauge colors, chart colors, warning animation, sound toggle and slide-to-acknowledge interaction remain. Front, Mid, Rear A and Rear B select the original gauges and charts. Clicking the aircraft selects the corresponding channel. Temperature and humidity warnings are evaluated across all four probes. A local dew margin at or below zero also raises a warning. Unavailable values appear as a dash. No-data states cannot assert that the cabin is nominal. In **Diagnostics & forecasts** the dashed line is an estimate, separate from measured data. Use a WebGL2 browser for 3D or the automatic floor plan fallback.
 
@@ -36,6 +36,29 @@ npm run local
 
 This production-build test server listens on 127.0.0.1 port 3000 and supports both WebSocket paths. Use `npm run local` for local sockets. Plain Next dev/start is only for UI and HTTP testing. Adjust `PORT` if required. The generated Docker settings bind Redis and PostgreSQL to loopback. In another terminal run `npm run test:local` to write one tagged test run twice and verify the archive contains one sample. Use the same environment in both terminals and a dedicated test database. It leaves the tagged run available for replay. Stop the server with Ctrl+C and run `docker compose --env-file .env.local down` to stop the services while retaining data.
 
+## Test with Cloudflare on Windows
+
+For an existing checkout with a working `.env.local` file, stop the old server with Ctrl+C. Keep any private configuration and rotate exposed device keys before restarting. In PowerShell at the repository root run
+
+~~~powershell
+git switch review/aerosense-live
+git pull --ff-only origin review/aerosense-live
+docker compose --env-file .env.local up -d --wait
+npm run migrate
+npm run build
+npm run local
+~~~
+
+Open [the local dashboard](http://127.0.0.1:3000) on this computer. Leave that terminal running. After installing [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/), use a second terminal for a temporary public tunnel.
+
+~~~powershell
+cloudflared tunnel --url http://127.0.0.1:3000
+~~~
+
+Copy just the generated hostname into the Wokwi sketch's `HOST` setting, for example `your-host.trycloudflare.com`. Omit the protocol, port and path. Keep port 443, TLS verification and `/api/aerosense/ws`. Update the hostname each time the temporary tunnel changes. Keep the tunnel open, restart Wokwi and authenticate as described above. The local server prints **Device authenticated** and then **First reading received**. Check that changing a DHT22 slider in `sensors` mode changes the dashboard.
+
+An **Error** on the Wokwi Wi-Fi icon with `TCP_TLS`, `http=0` and `sent=0` means no telemetry has left the sketch. Save a copy without secrets, stop the simulation and reload Wokwi to reconnect the [public gateway](https://docs.wokwi.com/guides/esp32-wifi). Check the browser network if the error persists. A tunnel exposes the local server but still requires the ESP32 to reach the internet.
+
 ## Aiven PostgreSQL and Redis
 
 Aiven PostgreSQL holds the durable archive. Redis provides live distribution across server instances, a bounded recent stream, rate counters and a write buffer. Use a separate Redis TCP service that supports Streams, Lua scripts and transactions. Redis is required for live transport. PostgreSQL is optional for live viewing and required for durable history.
@@ -44,13 +67,13 @@ Aiven PostgreSQL holds the durable archive. Redis provides live distribution acr
 2. Use `.env.example` as the template for a private `.env.local` or your hosting provider's server-only environment. Set `DATABASE_URL` to the complete PostgreSQL URI with the password URL-encoded. Set `AIVEN_CA_CERT` to the PEM including BEGIN and END lines, with literal `\n` where line breaks go. The connection builder verifies the certificate and host and ignores SSL query overrides. For an Aiven hostname a missing CA is an error.
 3. Apply `db/001_telemetry.sql` once via the Aiven SQL editor or `npm run migrate` with a schema owner. For the runtime use a dedicated role with CONNECT, USAGE on the schema and SELECT and INSERT on `aerosense_samples`. Keep the pool limit of three per server instance within your plan's aggregate connection limit.
 4. Configure `REDIS_URL` with a `rediss://` connection URI for remote Redis. An HTTP REST URL is incompatible. Use persistence and a no-eviction policy for pending records. No real provider credentials belong in Git, the firmware, a public screenshot or a browser bundle.
-5. Revoke the previously exposed device secrets. Generate separate random strings for `AERO_DEVICE_TOKEN`, `TELEMETRY_WS_TOKEN` and `AERO_READ_TOKEN`. Run the following locally once per secret and store each privately.
+5. Rotate exposed secrets. Generate a fresh `AERO_DEVICE_TOKEN` for the v2 board. Only set `TELEMETRY_WS_TOKEN` for legacy boards. For explicit private API access or the isolated `npm run test:local` check, set a distinct `AERO_READ_TOKEN`. Run the following locally once per secret and store each privately.
 
 ~~~sh
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ~~~
 
-Only the reader token goes in the dashboard's **Read-only token**. It stays in tab memory. The live feed starts automatically. Choose **Browse recorded runs** to review history in a separate panel. A matching reader key is required for both live and archived readings. Anonymous reads are disabled, including on deployments that previously set `AERO_PUBLIC_READ`. Gemini still needs reader authentication. All readers share access to this single lab. For a multi-tenant deployment introduce per-user authorization and separate device namespaces first.
+The browser receives no credentials. The public feed includes only the active session's contiguous chart window and new readings. Never publish sensitive data to this feed. Recorded history and Gemini require separate authorization. For a trusted single-user development machine, `npm run local` authorizes direct same-origin loopback dashboard requests on the server and creates a temporary internal key if the optional key is absent. Use **Browse recorded runs** on the local dashboard to review saved data. Hosted and forwarded dashboards show live data only. Keep the original Host and forwarding headers when proxying. A proxy that impersonates a direct loopback request by rewriting Host and removing all forwarding headers is unsafe for this setup.
 
 ## Device and hosted installation
 
@@ -77,7 +100,7 @@ In the Wokwi serial monitor use 115200 baud and LF. If the compiled setting is e
 | `v2 TOKEN` | `/api/aerosense/ws` | `AERO_DEVICE_TOKEN` only |
 | `legacy TOKEN` | `/api/ws` | `TELEMETRY_WS_TOKEN` |
 
-`AUTH_OK` confirms authentication. `ACK 25` means sequence 25 reached PostgreSQL. `BUFFERED 25` confirms only Redis. Verify the dashboard, stop sending to test stale detection, then open Archive and inspect a stored run. A legacy sample populates only the front channel. Missing zones remain unavailable.
+`AUTH_OK` confirms authentication. `ACK 25` means sequence 25 reached PostgreSQL. `BUFFERED 25` confirms only Redis. Verify the dashboard, stop sending to test stale detection, then open **Browse recorded runs** locally and inspect a stored run. A legacy sample populates only the front channel. Missing zones remain unavailable.
 
 ### Troubleshoot a dashboard waiting for readings
 
@@ -95,7 +118,7 @@ Send `net` on a line of its own in the Wokwi Serial Monitor. A `[NET]` summary a
 | `AUTH` / `AUTH_TIMEOUT` / `AUTH_CLOSED` / `AUTH_WRITE_FAILED` | The socket opened. Check the server and wait for `AUTH_OK` from the device session. |
 | `AUTH_REJECTED` | Check the device key on this deployment. Restart the simulation to try a corrected value. |
 | `AUTHENTICATED` / `STREAM_CLOSED` / `WRITE_FAILED` | Check whether `sent` advances in `sensors` mode. A socket write alone does not confirm delivery. |
-| `BUFFERED` / `DB_ACK` | The receiver confirmed Redis buffering or PostgreSQL storage respectively. Check the dashboard reader and server environment if the page is still empty. |
+| `BUFFERED` / `DB_ACK` | The receiver confirmed Redis buffering or PostgreSQL storage respectively. Check that the page and device use the same server and Redis instance if the page is still empty. |
 
 The HTTP and TCP/TLS fields refer to the latest connection attempt. Frame and reply counters cover the current boot. A successful browser subscription or a separate authentication-only test does not publish a measurement.
 
@@ -103,7 +126,7 @@ The board includes four DHT22s, a BMP180, an adjustable simulated surface, an OL
 
 ## Data flow and limitations
 
-- A writer authenticates with `{"type":"auth","token":"TOKEN"}`. Readers use `{"type":"subscribe","token":"TOKEN"}`. See `tests/fixture.json` and `lib/server/frames.ts` for the strict v2 wire format. Frames are capped at 4096 bytes. Device writes are limited to one every 500 ms per connection. Standard firmware samples every two seconds.
+- A writer authenticates with `{"type":"auth","token":"TOKEN"}`. The dashboard uses `{"type":"subscribe"}` on `/api/aerosense/ws` for read-only live updates. Legacy or private API readers use `{"type":"subscribe","token":"TOKEN"}`. A supplied invalid key is rejected. See `tests/fixture.json` and `lib/server/frames.ts` for the strict v2 wire format. Frames are capped at 4096 bytes. Device writes are limited to one every 500 ms per connection. Standard firmware samples every two seconds.
 - The dashboard connects to the v2 read path, which normalizes both device versions. It follows the latest active session in a single lab feed. More than 6.5 seconds without a new receipt pauses the live forecast. Disconnects retain labeled last values. Archive data is never represented as live.
 - Redis retains 600 recent frames across runs. The buffer holds up to 10,000 pending samples when PostgreSQL is configured. Incoming traffic drains batches of 100 and backs off for 15 seconds after a database failure. Run `npm run flush` with both stores configured to drain a quiet backlog. The UI refreshes pending counts on new telemetry or reconnection. Without `DATABASE_URL`, the feed is cache-only with no archive queue.
 - A v2 primary key combines device, boot, run and sequence. Redis suppresses recent duplicates for 20 minutes. Database inserts are idempotent. The legacy format lacks sequence IDs. Losing Redis can lose uncommitted readings. The device retains only the newest unsent sample in RAM. A full queue rejects writes. SD logging is local to the Wokwi session and has no automatic backfill.

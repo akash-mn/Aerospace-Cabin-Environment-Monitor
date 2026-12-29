@@ -1,20 +1,20 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
+import { FRESH_MS } from "@/lib/live";
 import type { Point } from "@/lib/types";
 
 export type Config = {
   enabled: boolean;
-  reader: boolean;
+  history: boolean;
   archive: boolean;
   copilot: boolean;
 };
-export function useTelemetry(token: string) {
+export function useTelemetry() {
   const [config, setConfig] = useState<Config>();
   const [state, setState] = useState("Connecting");
   const [pending, setPending] = useState(0);
   const [points, setPoints] = useState<Point[]>([]);
-  const [tick, setTick] = useState(0);
-  const last = useRef(0);
+
   useEffect(() => {
     let stopped = false,
       timer: ReturnType<typeof setTimeout>;
@@ -26,7 +26,10 @@ export function useTelemetry(token: string) {
         });
         if (!r.ok) throw Error();
         const value = await r.json();
-        if (!stopped) setConfig(value);
+        if (!stopped) {
+          setConfig(value);
+          if (!value.enabled) timer = setTimeout(load, 5000);
+        }
       } catch {
         if (!stopped) {
           setState("Status unavailable");
@@ -48,18 +51,11 @@ export function useTelemetry(token: string) {
       setState("Device feed unconfigured");
       return;
     }
-    if (!config.reader) {
-      setState("Reader access unconfigured");
-      return;
-    }
-    if (!token) {
-      setState("Reader token required");
-      return;
-    }
     let stop = false,
       attempt = 0,
       timer: ReturnType<typeof setTimeout>,
-      socket: WebSocket;
+      socket: WebSocket,
+      freshness: ReturnType<typeof setTimeout>;
     function connect() {
       if (stop) return;
       setState("Connecting");
@@ -71,25 +67,20 @@ export function useTelemetry(token: string) {
       socket = ws;
       const timeout = setTimeout(() => ws.close(), 12000);
       ws.onopen = () => {
-        if (!stop) ws.send(JSON.stringify({ type: "subscribe", token }));
+        if (!stop) ws.send(JSON.stringify({ type: "subscribe" }));
       };
       ws.onmessage = (e) => {
         clearTimeout(timeout);
         if (stop) return;
-        if (e.data === "AUTH_ERROR") {
-          setState("Reader token rejected");
-          return;
-        }
         try {
           const msg = JSON.parse(e.data);
+          if (msg.type !== "snapshot" && msg.type !== "reading") throw Error();
           const readings: Point[] =
-            msg.type === "snapshot"
-              ? msg.readings
-              : msg.type === "reading"
-                ? [msg.reading]
-                : [];
+            msg.type === "snapshot" ? msg.readings : [msg.reading];
+          if (!Array.isArray(readings)) throw Error();
           if (!readings.length) {
-            setPoints([]);
+            // Keep already displayed values labeled stale during reconnects.
+            attempt = 0;
             setPending(msg.backlog ?? 0);
             setState("Waiting for readings");
             return;
@@ -102,9 +93,15 @@ export function useTelemetry(token: string) {
             newest.probes.length !== 4
           )
             throw Error();
-          last.current =
-            Date.now() - Math.max(0, (msg.serverTime ?? Date.now()) - newest.t);
-          setTick(Date.now());
+          const age = (msg.serverTime ?? Date.now()) - newest.t;
+          clearTimeout(freshness);
+          if (age >= 0 && age <= FRESH_MS) {
+            setState("Connected");
+            freshness = setTimeout(
+              () => setState("Stale data"),
+              FRESH_MS - age,
+            );
+          } else setState("Stale data");
           setPoints((old) => {
             const rows =
               msg.type === "snapshot" ? readings : [...old, ...readings];
@@ -114,38 +111,25 @@ export function useTelemetry(token: string) {
             ).slice(-600);
           });
           setPending(msg.backlog ?? 0);
-          setState("Connected");
         } catch {
           ws.close();
         }
       };
-      ws.onclose = (e) => {
+      ws.onclose = () => {
         clearTimeout(timeout);
         if (stop) return;
-        if (e.code === 1008) {
-          setState("Reader token rejected");
-          return;
-        }
+        clearTimeout(freshness);
         setState("Disconnected");
         timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** attempt++));
       };
     }
     connect();
-    const interval = setInterval(() => setTick(Date.now()), 1000);
     return () => {
       stop = true;
       clearTimeout(timer);
-      clearInterval(interval);
+      clearTimeout(freshness);
       socket?.close();
     };
-  }, [config, token]);
-  return {
-    config,
-    state:
-      state === "Connected" && tick - last.current > 6500
-        ? "Stale data"
-        : state,
-    pending,
-    points,
-  };
+  }, [config]);
+  return { config, state, pending, points };
 }

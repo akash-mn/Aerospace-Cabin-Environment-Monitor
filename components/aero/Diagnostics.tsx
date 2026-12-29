@@ -182,12 +182,10 @@ export function Performance({ a }: { a: Analysis }) {
 export function Copilot({
   a,
   stale,
-  token,
   available,
 }: {
   a: Analysis;
   stale: boolean;
-  token: string;
   available: boolean;
 }) {
   const [busy, setBusy] = useState(false);
@@ -202,7 +200,7 @@ export function Copilot({
     a.p.phase,
     a.p.surface,
     a.p.limits.targetC,
-    token ? "reader" : "local",
+    available ? "remote" : "local",
   ].join("/");
   async function explain() {
     setBusy(true);
@@ -211,7 +209,6 @@ export function Copilot({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer " + token,
         },
         body: JSON.stringify({
           phase: a.p.phase,
@@ -282,7 +279,7 @@ export function Copilot({
           ]}
         />
       )}
-      {available && token && !stale && (
+      {available && !stale && (
         <button className="btn" disabled={busy} onClick={explain}>
           {busy ? "Analysing…" : "Explain with Gemini"}
         </button>

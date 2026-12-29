@@ -17,7 +17,6 @@ import { useTelemetry } from "@/hooks/useTelemetry";
 import { LiveCabin, deviceMode } from "./aero/LiveCabin";
 import { History } from "./aero/Archive";
 import { analyze } from "@/lib/analysis";
-type Mode = "offline" | "connecting" | "live";
 import {
   describe,
   excursion,
@@ -36,12 +35,11 @@ const BG =
 const d = (delay: string) => ({ "--d": delay }) as CSSProperties;
 
 export default function Dashboard() {
-  const [token, setToken] = useState("");
   const [channel, select] = useState(0);
   const [sound, setSound] = useState(true);
   const [ack, setAck] = useState("");
   const [history, setHistory] = useState(false);
-  const { points, state, config, pending } = useTelemetry(token);
+  const { points, state, config, pending } = useTelemetry();
   const a = useMemo(() => (points.length ? analyze(points) : null), [points]);
   const active = a?.p.legacy ? 0 : channel;
   const readings = useMemo(
@@ -50,18 +48,13 @@ export default function Dashboard() {
   );
   const latest = readings.at(-1);
   const status = a ? describe(a) : null;
-  const stale = !!a && state !== "Connected";
-  const mode: Mode =
-    state === "Connected"
-      ? "live"
-      : state === "Connecting" || state === "Waiting for readings"
-        ? "connecting"
-        : "offline";
+  const connected = !!a && state === "Connected";
+  const stale = !!a && !connected;
   const cause = a && status?.alert ? a.p.session + ":" + status.code : "";
   useEffect(() => {
     if (!cause) setAck("");
   }, [cause]);
-  const overlay = !!cause && ack !== cause && mode === "live";
+  const overlay = !!cause && ack !== cause && connected;
   useAlarm(overlay, sound);
   useEffect(() => {
     document.title =
@@ -96,18 +89,6 @@ export default function Dashboard() {
   const LIMITS = l
     ? { tempMin: l.minC, tempMax: l.maxC, rhMin: l.minRH, rhMax: l.maxRH }
     : null;
-  const needsKey =
-    state === "Reader token required" || state === "Reader token rejected";
-  const message =
-    state === "Device feed unconfigured"
-      ? "Configure Redis and a device token on the server to receive readings."
-      : state === "Reader access unconfigured"
-        ? "Set a separate AERO_READ_TOKEN on the server to enable private viewing."
-        : state === "Waiting for readings"
-          ? "Waiting for the first Wokwi reading"
-          : state === "Connecting"
-            ? "Connecting to Wokwi…"
-            : state;
   return (
     <>
       <div aria-hidden className="fixed inset-0 overflow-hidden bg-[#8a9aaa]">
@@ -134,21 +115,24 @@ export default function Dashboard() {
           className="fade-up flex flex-wrap items-center justify-between gap-3"
           style={d("0.1s")}
         >
-          <div className="liquid-glass inline-flex items-center gap-2 rounded-full px-3 py-2.5 text-xs font-medium text-white/90">
-            <Plane size={12} className="text-white/80" />
-            AeroSense · Cabin ECS Monitor
+          <div className="flex flex-wrap items-center gap-2">
+            <SourceChip connected={connected} />
+            <div className="liquid-glass inline-flex items-center gap-2 rounded-full px-3 py-2.5 text-xs font-medium text-white/90">
+              <Plane size={12} className="text-white/80" />
+              <span>
+                AeroSense
+                <span className="hidden sm:inline"> · Cabin ECS Monitor</span>
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <SourceChip mode={mode} stale={stale} />
-            <button
-              onClick={() => setSound((s) => !s)}
-              aria-label={sound ? "Mute alarm sound" : "Enable alarm sound"}
-              aria-pressed={sound}
-              className="liquid-glass grid size-10 place-items-center rounded-full text-white/80 transition-colors hover:text-white"
-            >
-              {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            </button>
-          </div>
+          <button
+            onClick={() => setSound((s) => !s)}
+            aria-label={sound ? "Mute alarm sound" : "Enable alarm sound"}
+            aria-pressed={sound}
+            className="liquid-glass grid size-10 place-items-center rounded-full text-white/80 transition-colors hover:text-white"
+          >
+            {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </button>
         </header>
 
         <section className="fade-up mt-8 sm:mt-12" style={d("0.25s")}>
@@ -178,7 +162,7 @@ export default function Dashboard() {
           )}
           {stale && (
             <p role="status" className="mt-3 text-sm text-amber-100">
-              {state} · Last received values only. Forecasts and alarms paused.
+              Showing the last readings. Forecasts and alarms are paused.
             </p>
           )}
           {pending > 0 && (
@@ -188,54 +172,6 @@ export default function Dashboard() {
           )}
         </section>
 
-        {config?.reader && (
-          <div className="aero mt-4">
-            {needsKey ? (
-              <form
-                className="flex flex-wrap items-center gap-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const key = String(
-                    new FormData(e.currentTarget).get("viewer") || "",
-                  ).trim();
-                  if (key) setToken(key);
-                  e.currentTarget.reset();
-                }}
-              >
-                <input
-                  required
-                  type="password"
-                  autoComplete="off"
-                  name="viewer"
-                  aria-label="Read-only token"
-                  placeholder="Read-only token"
-                  className="liquid-glass max-w-full rounded-full border border-white/30 bg-transparent px-4 py-2 text-sm text-white placeholder:text-white/70"
-                />
-                <button className="btn" type="submit">
-                  Connect
-                </button>
-                {needsKey && (
-                  <p className="text-xs text-white/75">
-                    Use the website reader token. Keep the ESP32 key on the
-                    device.
-                  </p>
-                )}
-              </form>
-            ) : (
-              token && (
-                <button
-                  className="text-xs text-white/80 underline"
-                  onClick={() => {
-                    setToken("");
-                    setHistory(false);
-                  }}
-                >
-                  Clear reader token
-                </button>
-              )
-            )}
-          </div>
-        )}
         {latest && a && LIMITS && (
           <>
             {!a.p.legacy && (
@@ -332,7 +268,6 @@ export default function Dashboard() {
               a={a}
               channel={active}
               select={select}
-              token={token}
               copilot={!!config?.copilot}
               stale={stale}
             />
@@ -454,15 +389,18 @@ export default function Dashboard() {
           </>
         )}
 
-        {!latest && (
-          <div
-            className="fade-up liquid-glass mt-8 rounded-[32px] p-6 text-white/70"
-            style={d("0.4s")}
-          >
-            {message}
-          </div>
+        {!latest && state === "Device feed unconfigured" && (
+          <p className="mt-3 text-sm text-amber-100">
+            Check the server’s Redis and ESP32 settings.
+          </p>
         )}
-        {config?.archive && !!token && !needsKey && (
+        {!latest &&
+          (state === "Status unavailable" || state === "Disconnected") && (
+            <p className="mt-3 text-sm text-amber-100">
+              Can’t reach the telemetry server. Retrying automatically.
+            </p>
+          )}
+        {config?.history && (
           <div className="aero mt-5">
             <button
               className="btn mb-3"
@@ -471,7 +409,7 @@ export default function Dashboard() {
             >
               {history ? "Close archive" : "Browse recorded runs"}
             </button>
-            {history && <History token={token} />}
+            {history && <History />}
           </div>
         )}
       </main>
@@ -483,34 +421,22 @@ export default function Dashboard() {
   );
 }
 
-function SourceChip({ mode, stale }: { mode: Mode; stale: boolean }) {
-  if (stale)
-    return (
-      <div className="liquid-glass inline-flex items-center gap-2 rounded-full px-3 py-2.5 text-xs font-medium text-amber-100">
-        <WifiOff size={12} />
-        No new data
-      </div>
-    );
-  if (mode === "offline")
-    return (
-      <div className="liquid-glass inline-flex items-center gap-2 rounded-full px-3 py-2.5 text-xs font-medium text-amber-100">
-        <WifiOff size={12} />
-        Disconnected
-      </div>
-    );
-
-  const connecting = mode === "connecting";
+function SourceChip({ connected }: { connected: boolean }) {
   return (
-    <div className="liquid-glass inline-flex items-center gap-2 rounded-full px-3 py-2.5 text-xs font-medium text-white/90">
-      <span className="relative flex size-2">
-        <span
-          className={`absolute inline-flex size-full animate-ping rounded-full opacity-70 ${connecting ? "bg-amber-300" : "bg-emerald-300"}`}
-        />
-        <span
-          className={`relative inline-flex size-2 rounded-full ${connecting ? "bg-amber-300" : "bg-emerald-300"}`}
-        />
-      </span>
-      {connecting ? "Connecting to Wokwi" : "Live from Wokwi"}
+    <div
+      role="status"
+      aria-label="ESP32 connection"
+      className={`liquid-glass inline-flex items-center gap-2 rounded-full px-3 py-2.5 text-xs font-medium ${connected ? "text-white/90" : "text-amber-100"}`}
+    >
+      {connected ? (
+        <span className="relative flex size-2" aria-hidden>
+          <span className="absolute inline-flex size-full rounded-full bg-emerald-300 opacity-70 motion-safe:animate-ping" />
+          <span className="relative inline-flex size-2 rounded-full bg-emerald-300" />
+        </span>
+      ) : (
+        <WifiOff size={12} aria-hidden />
+      )}
+      {connected ? "Connected" : "Disconnected"}
     </div>
   );
 }

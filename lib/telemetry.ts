@@ -5,9 +5,11 @@ import { decode } from "./server/frames";
 import { cache } from "./server/db";
 import { STREAM, writePoint, pending } from "./server/storage";
 import { notify } from "./server/webhook";
+import { liveWindow, isFresh } from "./live";
 import type { Point } from "./types";
 
-const clients = new Map<WebSocket, boolean>();
+type Feed = "live" | "compact" | "full";
+const clients = new Map<WebSocket, Feed>();
 const legacy = (p: Point) => (p.probes[0] ? { t: p.t, ...p.probes[0] } : null);
 function send(ws: WebSocket, payload: unknown) {
   if (ws.readyState !== WebSocket.OPEN) return;
@@ -30,8 +32,9 @@ async function poll() {
     for (const row of rows) {
       cursor = row[0];
       const point = parse(row);
-      for (const [ws, compact] of clients) {
-        if (compact) {
+      for (const [ws, feed] of clients) {
+        if (feed === "live" && !isFresh(point.t, Date.now())) continue;
+        if (feed === "compact") {
           const reading = legacy(point);
           if (reading && reading.dew != null)
             send(ws, { type: "reading", reading });
@@ -45,7 +48,8 @@ async function poll() {
     if (clients.size) timer = setTimeout(poll, 1100);
   }
 }
-async function subscribe(ws: WebSocket, compact: boolean) {
+async function subscribe(ws: WebSocket, feed: Feed) {
+  const compact = feed === "compact";
   const backlog = process.env.DATABASE_URL ? await pending() : 0;
   const rows = await cache().xrevrange(
     STREAM,
@@ -66,7 +70,7 @@ async function subscribe(ws: WebSocket, compact: boolean) {
         }
       : {
           type: "snapshot",
-          readings: samples,
+          readings: feed === "live" ? liveWindow(samples, Date.now()) : samples,
           backlog,
           archive: !!process.env.DATABASE_URL,
         },
@@ -76,9 +80,13 @@ async function subscribe(ws: WebSocket, compact: boolean) {
     clearTimeout(timer);
     timer = setTimeout(poll, 500);
   }
-  clients.set(ws, compact);
+  clients.set(ws, feed);
 }
-export function registerTelemetrySocket(ws: WebSocket, version: 1 | 2 = 1) {
+export function registerTelemetrySocket(
+  ws: WebSocket,
+  version: 1 | 2 = 1,
+  onDevice?: (event: string) => void,
+) {
   if (!enabled()) {
     ws.close(1013, "Telemetry is unconfigured");
     return;
@@ -114,16 +122,24 @@ export function registerTelemetrySocket(ws: WebSocket, version: 1 | 2 = 1) {
     }
     if (!role) {
       clearTimeout(expire);
-      if (message?.type === "subscribe" && canRead(message.token)) {
+      // Only a bare v2 subscribe is a public live viewer. A supplied invalid
+      // credential must never fall back to public access or allow a write.
+      const live =
+        version === 2 &&
+        message?.type === "subscribe" &&
+        Object.keys(message).length === 1;
+      if (live || (message?.type === "subscribe" && canRead(message.token))) {
         role = "reader";
-        void subscribe(ws, version === 1).catch(() =>
-          ws.close(1011, "Cannot read telemetry"),
-        );
+        void subscribe(
+          ws,
+          live ? "live" : version === 1 ? "compact" : "full",
+        ).catch(() => ws.close(1011, "Cannot read telemetry"));
         return;
       }
       if (message?.type === "auth" && validDevice(message.token, version)) {
         role = "device";
         ws.send("AUTH_OK");
+        onDevice?.("Device authenticated. Waiting for telemetry.");
         return;
       }
       ws.send("AUTH_ERROR");
@@ -140,10 +156,12 @@ export function registerTelemetrySocket(ws: WebSocket, version: 1 | 2 = 1) {
       ws.close(1008, "Invalid telemetry");
       return;
     }
+    const first = last === 0;
     last = now;
     inFlight++;
     void writePoint(p)
       .then((state) => {
+        if (first) onDevice?.("First reading received (" + state + ").");
         if (version === 2 && ws.readyState === WebSocket.OPEN)
           ws.send((state === "stored" ? "ACK " : "BUFFERED ") + message.seq);
         void notify(p).catch(() =>
