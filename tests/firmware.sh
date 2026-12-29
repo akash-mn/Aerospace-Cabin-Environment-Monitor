@@ -9,4 +9,4 @@ for branch in 2 3; do
   mkdir -p "$out/examples"
   (cd "$out" && ./test private && ./test)
 done
-node --import tsx tests/replay.ts "$out/examples/replay.ndjson"
+node --import tsx tests/replay.ts "$out/examples/replay.ndjson" "$out/examples/buttons.ndjson"

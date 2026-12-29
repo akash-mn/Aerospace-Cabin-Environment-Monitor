@@ -5,9 +5,10 @@ import { decode } from "./server/frames";
 import { cache } from "./server/db";
 import { STREAM, writePoint, pending } from "./server/storage";
 import { notify } from "./server/webhook";
-import { isSensorReading, PING_MS, PRESENCE_MS } from "./live";
+import { isLiveReading, PING_MS, PRESENCE_MS } from "./live";
 import {
   confirmPresence,
+  disconnect,
   interrupt,
   publish,
   watchCurrent,
@@ -162,7 +163,7 @@ export function registerTelemetrySocket(
         lastFrameAgeMs: Date.now() - last,
       });
       last = 0;
-      void (retry ? interrupt(link) : publish(link)).catch(() =>
+      void (retry ? interrupt(link) : disconnect(link)).catch(() =>
         console.warn("[AeroSense] Waiting for live expiry"),
       );
     }
@@ -260,10 +261,11 @@ export function registerTelemetrySocket(
     inFlight++;
     // Publish independently. A slow Aiven connection or a full retry queue
     // must never delay a sensor change on the dashboard.
-    void publish(
-      link,
-      allowLabFrames || isSensorReading(p) ? p : undefined,
-    ).catch(() => ws.close(1011, "Live cache unavailable"));
+    if (allowLabFrames || isLiveReading(p)) {
+      void publish(link, p).catch(() =>
+        ws.close(1011, "Live cache unavailable"),
+      );
+    }
     void writePoint(p)
       .then((state) => {
         if (first) onDevice?.("First reading received (" + state + ").");

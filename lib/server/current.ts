@@ -49,8 +49,12 @@ return 1`;
 
 // Clearing on disconnect is conditional. An old connection closing must not
 // clear a newer boot, including across function instance boundaries.
-export function publish(link: Writer, point?: Point) {
+export function publish(link: Writer, point: Point) {
   return change(link, "publish", point);
+}
+
+export function disconnect(link: Writer) {
+  return change(link, "disconnect");
 }
 
 export function confirmPresence(link: Writer) {
@@ -63,7 +67,7 @@ export function interrupt(link: Writer) {
 
 function change(
   link: Writer,
-  operation: "publish" | "pong" | "interrupt",
+  operation: "publish" | "pong" | "interrupt" | "disconnect",
   point?: Point,
 ) {
   return cache().eval(

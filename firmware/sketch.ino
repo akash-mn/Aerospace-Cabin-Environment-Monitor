@@ -25,7 +25,8 @@
  *
  * Start Simulation publishes the four DHT22 sliders in sensors mode.
  * Set websocketToken only in a private copy with a fresh simulator-only key.
- * The hosted dashboard ignores accelerated scenarios.
+ * All seven modes stream to the dashboard. After the final accelerated
+ * sample at 20:00 the next capture returns to the DHT22 sliders.
  * Leave websocketToken empty in shared code. For serial provisioning, enter one
  * command per boot with a fresh, write-only device token, without brackets.
  *   legacy <token>   /api/ws            Front probe only, sensors mode only.
@@ -901,8 +902,8 @@ void action() {
     cabin.markCooling();
     Serial.println("Cooling marker recorded. Lower both rear sliders to test response.");
   } else
-    Serial.println(
-        "In sensors mode mark cooling during a confirmed rear high event. Replays are scripted.");
+    Serial.println(cabin.replay() ? "Scripted test. Use green to change modes."
+                                  : "Mark cooling once during a confirmed rear high event.");
 }
 void phaseNext() {
   if (cabin.mode != MANUAL) {
@@ -996,7 +997,9 @@ struct Key {
 };
 Key phaseButton(BTN_PHASE), modeButton(BTN_MODE), actionButton(BTN_ACTION);
 void capture(unsigned long now, unsigned long elapsed) {
-  if (finished) return;
+  // Keep the terminal frame for a full slot, then sample the real sliders
+  // in a fresh run. Never freeze the stream or repeat the last test point.
+  if (finished) beginRun(MANUAL, 0);
   cabin.surface = 40.f * analogRead(SURFACE) / 4095.f;
   cabin.pa = baroOK ? (float)baro.readPressure() : NAN;
   if (cabin.mode == MANUAL) {
@@ -1048,8 +1051,7 @@ void capture(unsigned long now, unsigned long elapsed) {
       xQueueOverwrite(txQ, &fullFrame);
   }
   if (finished)
-    Serial.println(
-        "END at 20:00. Frozen. Type reset or sensors. No further telemetry until restarted.");
+    Serial.println("END at 20:00. Returning to sensors on the next capture.");
 }
 void setup() {
   Serial.begin(115200);
@@ -1110,7 +1112,7 @@ void loop() {
   unsigned long elapsed = now - sampledAt;
   // Only the sensor task reads fullFrame. After AUTH_OK, publish this boot's
   // current sample right away unless the next capture is almost due.
-  if (firstReading.exchange(false) && online && cabin.mode == MANUAL &&
+  if (firstReading.exchange(false) && online && !legacy &&
       cabin.sec >= 0 && fullFrame.used && !fullFrame.overflow &&
       elapsed < PERIOD_MS - 600) {
     xQueueOverwrite(txQ, &fullFrame);

@@ -6,9 +6,11 @@ import { SlideToConfirm } from "./SlideToConfirm";
 
 export function AlertOverlay({
   status,
+  scenario,
   onAck,
 }: {
   status: CabinStatus;
+  scenario?: string;
   onAck: () => void;
 }) {
   return (
@@ -27,7 +29,9 @@ export function AlertOverlay({
             <TriangleAlert size={34} />
           </span>
         </div>
-        <p className="mt-6 text-sm text-white/70">Cabin warning</p>
+        <p className="mt-6 text-sm text-white/70">
+          {scenario ?? "Cabin warning"}
+        </p>
         <h2
           id="alert-title"
           className="mt-1 text-4xl leading-[1.05] tracking-tight sm:text-5xl"

@@ -1,4 +1,4 @@
-import { SERIAL_TEST_DEVICE, type Point } from "./types";
+import { boardModes, SERIAL_TEST_DEVICE, type Point } from "./types";
 
 // Wall-clock connection liveness and the age of a simulated measurement
 // are independent. Two simulated seconds can take much longer in Wokwi.
@@ -35,10 +35,18 @@ export function remainingReconnect(
   return remaining(interruptedAt, now, RECONNECT_MS);
 }
 
-export function isSensorReading(p: Point) {
+// Authenticated Wokwi buttons change the run, not the device connection.
+// Lab-only scenarios and one-shot serial imports stay off the public stream.
+export function isLiveReading(p: Point) {
   return (
-    p.mode === "sensors" && !!p.board && p.board.device !== SERIAL_TEST_DEVICE
+    !!p.board &&
+    p.board.device !== SERIAL_TEST_DEVICE &&
+    boardModes.some((mode) => mode === p.mode)
   );
+}
+
+export function isSensorReading(p: Point) {
+  return p.mode === "sensors" && isLiveReading(p);
 }
 
 // The public view never hydrates a chart from previous samples. A subscriber

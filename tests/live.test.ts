@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
+import { WebSocket } from "ws";
+import { registerTelemetrySocket } from "../lib/telemetry";
+import { boardModes, SERIAL_TEST_DEVICE } from "../lib/types";
 import {
   PRESENCE_MS,
   RECONNECT_MS,
@@ -12,6 +17,61 @@ import {
 import { decode } from "../lib/server/frames";
 import { localDashboardRequest } from "../scripts/local-browser";
 import sample from "./fixture.json";
+
+test("production v2 publishes each button mode and clears only on close", async (t) => {
+  const shared = globalThis as typeof globalThis & { aeroCache?: unknown };
+  const previous = shared.aeroCache;
+  const env = process.env;
+  const token = "k".repeat(40);
+  process.env = {
+    NODE_ENV: "test",
+    REDIS_URL: "redis://127.0.0.1",
+    AERO_DEVICE_TOKEN: token,
+  };
+  let now = 100000;
+  t.mock.method(Date, "now", () => now);
+  const live: string[] = [],
+    replies: string[] = [];
+  // Capture the writes addressed to the single-entry public stream.
+  shared.aeroCache = {
+    async eval(_script: string, count: number, ...args: string[]) {
+      if (args[0] === "aerosense:{v2}:live") {
+        const payload = args[count + 2];
+        live.push(payload ? JSON.parse(payload).mode : "clear");
+      }
+      return 1;
+    },
+  };
+  const socket = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN,
+    send: (reply: string) => replies.push(reply),
+    close: (code: number) => assert.fail("Unexpected close " + code),
+  });
+  t.after(() => {
+    socket.emit("close", 1000);
+    process.env = env;
+    if (previous === undefined) delete shared.aeroCache;
+    else shared.aeroCache = previous;
+  });
+  registerTelemetrySocket(socket as unknown as WebSocket, 2);
+  socket.emit("message", JSON.stringify({ type: "auth", token }), false);
+  assert.deepEqual(replies, ["AUTH_OK"]);
+  const cycle = [...boardModes, "sensors"];
+  for (const [i, mode] of [...cycle, "dry", "sensors"].entries()) {
+    now += 2000;
+    const device = i === cycle.length + 1 ? SERIAL_TEST_DEVICE : sample.device;
+    socket.emit(
+      "message",
+      JSON.stringify({ ...sample, device, mode, run: i + 1, seq: i + 1 }),
+      false,
+    );
+    await setImmediate();
+    assert.equal(replies.at(-1), "BUFFERED " + (i + 1));
+  }
+  assert.deepEqual(live, cycle);
+  socket.emit("close", 1000);
+  assert.deepEqual(live, [...cycle, "clear"]);
+});
 
 test("live snapshot includes at most one fresh reading", () => {
   const now = 100000;

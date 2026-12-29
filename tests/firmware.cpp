@@ -4,6 +4,10 @@
 static int checks=0;
 #define EXPECT(x) do{++checks;if(!(x)){std::cerr<<"Failure at "<<__LINE__<<": "<<#x<<"\n";return 1;}}while(0)
 static void advance(){nowMS+=2000;loop();}
+static void press(int pin){
+  pressedPin=pin;loop();nowMS+=40;loop();nowMS+=40;loop();
+  pressedPin=-1;loop();nowMS+=40;loop();
+}
 int main(int argc, char**){
   if(argc>1){
     // Private token startup. Only the authentication message may leave before approval.
@@ -76,6 +80,12 @@ int main(int argc, char**){
       EXPECT(cabin.firstHigh==308&&cabin.confirmed==338&&cabin.cleared==1046);}
     if(k==GAP)EXPECT(cabin.unknownSec==90&&cabin.aboveSec==558);
     if(k==SPIKE_TEST)EXPECT(cabin.aboveSec==2&&cabin.confirmed<0);
+    if(k!=PID_TEST){
+      int ended=runID;
+      advance();
+      EXPECT(online&&queued&&!finished&&runID==ended+1&&cabin.mode==MANUAL&&cabin.sec==0);
+      EXPECT(strstr((char*)qmem,"\"mode\":\"sensors\"")!=nullptr);
+    }
     if(k==PID_TEST){EXPECT(!cabin.load);for(int n=0;n<140;n++)advance(); EXPECT(fabs(cabin.plant-22)<.25);}
   }
   wsEvent(WStype_DISCONNECTED,nullptr,0);EXPECT(!online);
@@ -120,6 +130,54 @@ int main(int argc, char**){
   EXPECT(!waitingReply&&online);
   char ncmd[]="net";command(ncmd);
   EXPECT(online&&queued&&dbReplies==1);
+  // Exercise actual debounced GPIO events on the same authenticated v2 connection.
+  std::ofstream buttons("examples/buttons.ndjson");
+  beginRun(MANUAL,0);advance();
+  buttons<<(char*)qmem<<"\n";
+  for(int i=1;i<=5;i++){
+    const int previous=runID;
+    press(BTN_PHASE);
+    EXPECT(online&&!queued&&runID==previous+1);
+    advance();
+    EXPECT(online&&queued&&cabin.phase==i%5);
+    buttons<<(char*)qmem<<"\n";
+  }
+  press(BTN_ACTION);EXPECT(cabin.coolingAt<0);
+  dht[2].value.temperature=dht[3].value.temperature=26;
+  for(int i=0;i<16;i++)advance();
+  EXPECT(cabin.event&&cabin.coolingAt<0);
+  press(BTN_ACTION);EXPECT(online&&cabin.coolingAt==cabin.sec);
+  advance();buttons<<(char*)qmem<<"\n";
+  dht[2].value.temperature=dht[3].value.temperature=22;
+  for(int k=1;k<=6;k++){
+    const int previous=runID;
+    press(BTN_MODE);
+    EXPECT(online&&!queued&&runID==previous+1&&cabin.mode==k);
+    advance();EXPECT(online&&queued);
+    buttons<<(char*)qmem<<"\n";
+    press(BTN_PHASE);press(BTN_ACTION);
+    EXPECT(online&&runID==previous+1&&cabin.phase==0&&!cabin.load);
+    for(int n=0;n<20;n++)advance();
+    EXPECT(online&&queued);
+    buttons<<(char*)qmem<<"\n";
+    if(k==PID_TEST){
+      press(BTN_ACTION);advance();EXPECT(online&&queued&&cabin.load);
+      buttons<<(char*)qmem<<"\n";
+    }
+  }
+  // A retry in a scenario can immediately send its current sample, but a
+  // mode change before a new capture must never repeat the previous run.
+  wsEvent(WStype_DISCONNECTED,nullptr,0);
+  wsEvent(WStype_CONNECTED,nullptr,0);
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);loop();
+  EXPECT(online&&queued&&!strcmp((char*)qmem,fullFrame.text));
+  press(BTN_MODE);EXPECT(online&&!queued&&cabin.mode==MANUAL);
+  wsEvent(WStype_DISCONNECTED,nullptr,0);
+  wsEvent(WStype_CONNECTED,nullptr,0);
+  wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);loop();
+  EXPECT(online&&!queued);
+  advance();EXPECT(online&&queued);
+  buttons<<(char*)qmem<<"\n";
   trackWrite();
   wsEvent(WStype_DISCONNECTED,nullptr,0);
   EXPECT(!online&&!queued&&!waitingReply&&!strcmp(netStage.load(),"STREAM_CLOSED"));

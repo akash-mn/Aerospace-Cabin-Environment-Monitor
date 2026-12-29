@@ -1,6 +1,6 @@
 # AeroSense · Live Wokwi cabin monitor
 
-[Open the Zeta dashboard](https://aerospace-cabin-environment-monitor-zeta.vercel.app/). The live view shows only current, authenticated readings from the four Wokwi DHT22 sliders. Anyone with the link can watch and download the last one to seven days of sensor readings. The dashboard starts empty when the ESP32 is offline. This educational simulation has illustrative limits and no aircraft control or dispatch authority.
+[Open the Zeta dashboard](https://aerospace-cabin-environment-monitor-zeta.vercel.app/). The live view follows the authenticated Wokwi ESP32. It starts with the four DHT22 sliders and labels board-generated scenarios as **ESP32 test**. Anyone with the link can watch and download the last one to seven days of sensor readings. The dashboard starts empty when the ESP32 is offline. This educational simulation has illustrative limits and no aircraft control or dispatch authority.
 
 ## Connect the four-probe board
 
@@ -9,7 +9,19 @@
 3. For automatic startup, set `websocketToken` in **your private copy only** to the same new device key. Keep it out of Git, public projects and screenshots. For a shared project, leave the field empty and send `v2 YOUR_DEVICE_TOKEN` once per boot via a private Serial Monitor session. Never enter the device key on the dashboard.
 4. Click **Start Simulation**. The board starts in `sensors` mode, joins Wi-Fi, synchronizes time, opens verified TLS and waits for `AUTH_OK`. The first current sample then turns the top-left badge **Connected**. The dashboard opens without a reader token.
 5. Adjust any DHT22 slider. Sampling takes place every two **simulated** seconds. Changes arrive on the next capture plus network delay. A slow Wokwi simulation stretches wall-clock time. Select the corresponding channel to see its gauges. The board's P button updates the flight phase.
-6. Stopping Wokwi stops new transmissions. A normal WebSocket close clears the dashboard immediately. If the simulator vanishes without a close message, the server may see the same interruption as a network drop. An open dashboard can display **Reconnecting** with this run’s last values for up to 30 seconds after an unexpected close. A silent connection expires after 20 seconds without a sample or heartbeat reply. A new run starts a new chart. The M button selects firmware tests such as `ramp`. These stay out of the hosted live view and public CSV. Send `sensors` to return to the sliders.
+6. Stopping Wokwi stops new transmissions. A normal WebSocket close clears the dashboard immediately. If the simulator vanishes without a close message, the server may see the same interruption as a network drop. An open dashboard can display **Reconnecting** with this run’s last values for up to 30 seconds after an unexpected close. A silent connection expires after 20 seconds without a sample or heartbeat reply.
+
+## Wokwi controls
+
+| Button | During a simulation |
+|---|---|
+| Blue (P) | In sensor mode, cycle Ground, Boarding, Climb, Cruise and Descent. Tests use Ground limits. |
+| Green (M) | Cycle Sensors, Heat ramp, Probe drift, Shared bias, Signal loss, Transient spike, Trim control and back to Sensors. |
+| Yellow (C) | In sensor mode, mark cooling once during a confirmed rear high event. Lower the rear sliders to test recovery. In Trim control, toggle the heat load. The scripted tests run automatically. |
+
+The buttons never request a socket close. On the next capture a new phase or mode starts a fresh chart on the same connection. Probe disagreement or missing rear data can make a measurement unavailable while the board stays connected. Each accelerated test sends its final 20:00 sample, then returns to the sliders at the next capture. Trim control continues until you change modes. Send `sensors` in the Serial Monitor to return directly to the sliders. Public **Sensor archive** CSVs exclude tests.
+
+For a quick check, start Wokwi and wait for `AUTH_OK`. Change a slider, press P, then press M once per sample through all seven modes. Try C twice in Trim control. The badge should stay connected, the load should switch each time and the final mode should show the current DHT22 values. Stop the simulation and confirm the live display clears.
 
 ## Download sensor history
 

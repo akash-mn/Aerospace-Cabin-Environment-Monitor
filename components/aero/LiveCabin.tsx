@@ -104,6 +104,20 @@ export function LiveCabin({ a, stale, channel, select, copilot }: Props) {
                 ]}
               />
               {d.issues.length > 0 && <p>{d.issues.join(" · ")}</p>}
+              {!stale && (
+                <p>
+                  {p.mode === "sensors"
+                    ? "Blue changes the flight phase. Green selects the next test. " +
+                      (p.edge?.coolAtS != null
+                        ? "Cooling marked at " + clock(p.edge.coolAtS) + "."
+                        : "Yellow marks cooling during a confirmed rear high.")
+                    : p.mode === "pid"
+                      ? "Heat load " +
+                        (p.load ? "on" : "off") +
+                        ". Yellow toggles the load. Green returns to sensors."
+                      : "Scripted test. Green selects the next test. Blue and yellow are inactive."}
+                </p>
+              )}
             </>
           )}
         </section>

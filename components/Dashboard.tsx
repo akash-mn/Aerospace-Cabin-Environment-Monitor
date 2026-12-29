@@ -185,7 +185,12 @@ export default function Dashboard() {
         </section>
 
         {latest && a && LIMITS && (
-          <section key={a.p.session} aria-label="Current readings">
+          <section
+            key={
+              a.p.board ? a.p.board.device + ":" + a.p.board.boot : a.p.session
+            }
+            aria-label="Current readings"
+          >
             {!a.p.legacy && (
               <div className="aero row mt-6">
                 <div className="switch" role="group" aria-label="Gauge channel">
@@ -433,7 +438,12 @@ export default function Dashboard() {
       </main>
 
       {overlay && status && latest && (
-        <AlertOverlay key={cause} status={status} onAck={() => setAck(cause)} />
+        <AlertOverlay
+          key={cause}
+          status={status}
+          scenario={a && a.p.mode !== "sensors" ? deviceMode(a) : undefined}
+          onAck={() => setAck(cause)}
+        />
       )}
     </>
   );

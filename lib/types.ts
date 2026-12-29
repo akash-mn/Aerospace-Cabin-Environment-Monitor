@@ -7,7 +7,7 @@ export const phases = [
   "DESCENT",
 ] as const;
 export type Phase = (typeof phases)[number];
-export const modes = [
+export const boardModes = [
   "sensors",
   "ramp",
   "drift",
@@ -15,10 +15,8 @@ export const modes = [
   "gap",
   "spike",
   "pid",
-  "moisture",
-  "dry",
-  "steady",
 ] as const;
+export const modes = [...boardModes, "moisture", "dry", "steady"] as const;
 export type Mode = (typeof modes)[number];
 export type Zone = 0 | 1 | 2;
 export const names = ["Front", "Mid", "Rear"] as const;

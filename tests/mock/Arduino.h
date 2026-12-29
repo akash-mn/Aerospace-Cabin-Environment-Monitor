@@ -15,7 +15,8 @@ constexpr int HIGH=1, LOW=0, OUTPUT=1, INPUT_PULLUP=2, INPUT=0, SSD1306_SWITCHCA
 unsigned long nowMS=0;unsigned ledDuty[40]={};
 unsigned long millis(){return nowMS;} void delay(int n){nowMS+=n;}
 void pinMode(int,int){}void digitalWrite(int p,int v){ledDuty[p]=v;}
-int digitalRead(int){return 1;}int analogRead(int){return 2048;}void analogReadResolution(int){}
+int pressedPin=-1;
+int digitalRead(int pin){return pin==pressedPin ? LOW : HIGH;}int analogRead(int){return 2048;}void analogReadResolution(int){}
 uint32_t esp_random(){return 49327;}
 void configTime(int,int,const char*,const char*){}
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -31,7 +32,7 @@ struct Adafruit_SSD1306:Display{
 };
 struct Adafruit_BMP085{bool begin(){return true;}int32_t readPressure(){return 101325;}};
 struct TempAndHumidity {float temperature;float humidity;};
-struct DHTesp{enum {DHT22, ERROR_NONE}; int status=ERROR_NONE; int getStatus(){return status;}int pin=0;void setup(int p,int){pin=p;}TempAndHumidity getTempAndHumidity(){return {22.f,45.f};}};
+struct DHTesp{enum {DHT22, ERROR_NONE}; int status=ERROR_NONE; int getStatus(){return status;}int pin=0;void setup(int p,int){pin=p;}TempAndHumidity value={22.f,45.f};TempAndHumidity getTempAndHumidity(){return value;}};
 std::string logfile;
 struct File{operator bool(){return true;}size_t size(){return logfile.size();}size_t print(const char*s){logfile+=s;return strlen(s);}void close(){}};
 struct {bool begin(int){return true;} File open(const char*,int){return {};}} SD;
