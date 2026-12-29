@@ -16,6 +16,7 @@ int main(int argc, char**){
     EXPECT(socketClient.last=="{\"type\":\"auth\",\"token\":\""+key+"\"}");
     wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK_EXTRA",13);advance();
     EXPECT(!waitingAuth&&!online&&authDenied&&!queued);
+    EXPECT(!strcmp(netStage.load(),"AUTH_REJECTED"));
     std::cout<<"Private v2 startup and invalid acknowledgment checks passed\n";
     return 0;
   }
@@ -26,6 +27,24 @@ int main(int argc, char**){
   EXPECT(fabs(cabin.alt)<1);
   EXPECT(fabs(cabin.q[0].dew-9.52)<.08);
   EXPECT(cabin.angle==30);
+  // Check connection stage reporting without granting permission to publish.
+  EXPECT(!strcmp(netStage.load(),"OFFLINE"));
+  CabinSocket transport;
+  WiFi.dnsOK=false;
+  nowMS+=5000;transport.pollLink();
+  EXPECT(!strcmp(netStage.load(),"DNS_FAILED")&&!transport._client.tcp);
+  WiFi.dnsOK=true;
+  transport.pollLink();EXPECT(!transport._client.tcp);
+  transport.failTLS=true;
+  nowMS+=5000;transport.pollLink();
+  EXPECT(!strcmp(netStage.load(),"TCP_TLS_FAILED")&&tlsError==-9984);
+  CabinSocket tunnel;
+  tunnel.pollLink();
+  EXPECT(!strcmp(netStage.load(),"UPGRADE")&&tlsError==0);
+  tunnel._client.cCode=403;tunnel.pollLink();
+  EXPECT(upgradeStatus==403&&!online&&!queued);
+  wsEvent(WStype_DISCONNECTED,nullptr,0);
+  EXPECT(!strcmp(netStage.load(),"UPGRADE_FAILED"));
   startLink("bad",true); EXPECT(!linkStarted);
   std::string dummy(40,'Z');startLink(dummy.c_str(),true);EXPECT(linkStarted);
   advance();EXPECT(!queued);
@@ -76,9 +95,19 @@ int main(int argc, char**){
   nowMS+=AUTH_TIMEOUT_MS;
   wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();
   EXPECT(!online&&!waitingAuth&&!queued);
+  EXPECT(!strcmp(netStage.load(),"AUTH_TIMEOUT"));
   wsEvent(WStype_CONNECTED,nullptr,0);
+  EXPECT(!strcmp(netStage.load(),"AUTH")&&upgradeStatus==101);
   wsEvent(WStype_TEXT,(uint8_t*)"AUTH_OK",7);advance();
-  EXPECT(online&&queued);
+  EXPECT(online&&queued&&!strcmp(netStage.load(),"AUTHENTICATED"));
+  wsEvent(WStype_TEXT,(uint8_t*)"BUFFERED x",10);
+  EXPECT(bufferedReplies==0);
+  wsEvent(WStype_TEXT,(uint8_t*)"BUFFERED 3",10);
+  EXPECT(bufferedReplies==1&&!strcmp(netStage.load(),"BUFFERED"));
+  wsEvent(WStype_TEXT,(uint8_t*)"ACK 4",5);
+  EXPECT(dbReplies==1&&!strcmp(netStage.load(),"DB_ACK"));
+  char ncmd[]="net";command(ncmd);
+  EXPECT(online&&queued&&dbReplies==1);
   wsEvent(WStype_DISCONNECTED,nullptr,0);
   EXPECT(!online&&!queued);
   wsEvent(WStype_CONNECTED,nullptr,0);

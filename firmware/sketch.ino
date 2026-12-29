@@ -20,6 +20,7 @@
  *   next     Cycle modes. The three physical buttons map to phase, next and action.
  *   action   Mark cooling during a confirmed rear high in sensors mode, then lower
  *            both rear sliders. The simulated servo cannot move Wokwi sliders.
+ *   net      Report this boot's network stage, sends and acknowledgements without any keys.
  *   reset    Restart this run. Other commands are mute, json and help.
  *
  * Optional WSS connection. Revoke the previously shared keys on the server first.
@@ -551,7 +552,60 @@ extern const uint8_t _binary_x509_crt_bundle_start[];
 extern const uint8_t _binary_x509_crt_bundle_end[];
 }
 
-WebSocketsClient socketClient;
+// The sensor task can report progress even while the network task is inside TLS.
+// Only static labels and counters cross tasks, never host headers or credentials.
+std::atomic<const char *> netStage{"OFFLINE"};
+std::atomic<unsigned long> sentFrames{0}, dbReplies{0}, bufferedReplies{0};
+std::atomic<int> tlsError{0};
+std::atomic<unsigned> upgradeStatus{0};
+
+void reportNetwork() {
+  Serial.printf("[NET] stage=%s tcpTlsError=%d http=%u sent=%lu dbAck=%lu buffered=%lu\n",
+                netStage.load(), tlsError.load(), upgradeStatus.load(), sentFrames.load(),
+                dbReplies.load(), bufferedReplies.load());
+}
+
+// WebSockets 2.7.2 only reports failed connect() calls in its internal debug log.
+// Read the ESP32 error on the actual socket before the next loop deletes it.
+// This observes the normal verified connection, without a second TLS session.
+class CabinSocket : public WebSocketsClient {
+ public:
+  void pollLink() {
+    const bool attempt = _client.status == WSC_NOT_CONNECTED && !_client.tcp;
+    if (attempt) {
+      if (millis() - _lastConnectionFail < _reconnectInterval) return;
+      netStage = "DNS";
+      tlsError = 0;
+      upgradeStatus = 0;
+      IPAddress address;
+      if (!WiFi.hostByName(HOST, address)) {
+        _lastConnectionFail = millis();
+        netStage = "DNS_FAILED";
+        Serial.println("[DNS] Failed to resolve HOST. Check the current tunnel hostname.");
+        return;
+      }
+      netStage = "TCP_TLS";
+      Serial.println("[DNS] Resolved. Opening verified TLS on port 443.");
+    }
+    WebSocketsClient::loop();
+    if (attempt && _client.status == WSC_NOT_CONNECTED && _client.ssl) {
+      char reason[128] = {};
+      const int code = _client.ssl->lastError(reason, sizeof(reason));
+      tlsError = code;
+      netStage = "TCP_TLS_FAILED";
+      Serial.printf("[TLS] TCP/TLS connection failed. Code=%d %s\n", code,
+                    code < -1 ? reason : "No detailed TLS error available.");
+    } else if (attempt && _client.status == WSC_HEADER) {
+      netStage = "UPGRADE";
+      Serial.println("[TLS] Verified. Waiting for the WebSocket upgrade.");
+    }
+    if (_client.status == WSC_HEADER && _client.cCode && _client.cCode != upgradeStatus.load()) {
+      upgradeStatus = _client.cCode;
+      Serial.printf("[WS] HTTP %u\n", upgradeStatus.load());
+    }
+  }
+};
+CabinSocket socketClient;
 QueueHandle_t txQ = nullptr;
 bool linkStarted = false, legacy = false;
 char credential[129] = {};
@@ -567,6 +621,7 @@ void blockTelemetry() {
 void rejectCredentials() {
   blockTelemetry();
   authDenied = true;
+  netStage = "AUTH_REJECTED";
   memset(credential, 0, sizeof(credential));
   Serial.println("[WS] Authentication rejected. Telemetry blocked. Restart with a new device token.");
   socketClient.disconnect();
@@ -578,6 +633,8 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
       socketClient.disconnect();
       return;
     }
+    upgradeStatus = 101;
+    netStage = "AUTH";
     waitingAuth = true;
     authAt = millis();
     char auth[180];
@@ -585,6 +642,7 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
     const bool sent = socketClient.sendTXT(auth);
     memset(auth, 0, sizeof(auth));
     if (!sent) {
+      netStage = "AUTH_WRITE_FAILED";
       waitingAuth = false;
       socketClient.disconnect();
       return;
@@ -593,30 +651,52 @@ void wsEvent(WStype_t kind, uint8_t *data, size_t len) {
   } else if (kind == WStype_TEXT) {
     if (authDenied) return;
     if (waitingAuth && millis() - authAt >= AUTH_TIMEOUT_MS) {
+      netStage = "AUTH_TIMEOUT";
+      Serial.println("[WS] AUTH_OK timeout. No telemetry sent.");
       blockTelemetry();
       socketClient.disconnect();
       return;
     }
     if (waitingAuth && len == 7 && memcmp(data, "AUTH_OK", 7) == 0) {
       waitingAuth = false;
+      netStage = "AUTHENTICATED";
       online = true;
       Serial.println("[WS] AUTH_OK");
     } else if (!legacy && online && len >= 5 && len <= 14 && memcmp(data, "ACK ", 4) == 0) {
       char id[11] = {};
       memcpy(id, data + 4, len - 4);
-      if (strspn(id, "0123456789") == len - 4) Serial.printf("[WS] DB ACK seq=%s\n", id);
+      if (strspn(id, "0123456789") == len - 4) {
+        ++dbReplies;
+        netStage = "DB_ACK";
+        Serial.printf("[WS] DB ACK seq=%s\n", id);
+      }
     } else if (!legacy && online && len >= 10 && len <= 19 && memcmp(data, "BUFFERED ", 9) == 0) {
+      for (size_t i = 9; i < len; ++i)
+        if (data[i] < '0' || data[i] > '9') return;
+      ++bufferedReplies;
+      netStage = "BUFFERED";
       Serial.println("[WS] Redis buffered sample. No PostgreSQL ACK yet.");
     } else if (waitingAuth || (len == 10 && memcmp(data, "AUTH_ERROR", 10) == 0) ||
                (len == 9 && memcmp(data, "AUTH_FAIL", 9) == 0)) {
       rejectCredentials();
     }
   } else if (kind == WStype_DISCONNECTED || kind == WStype_ERROR) {
+    // The library follows a failed TLS attempt with a cleanup callback.
+    // Keep the specific failure visible. Never echo arbitrary payloads.
+    const bool wasOnline = online.load();
+    const bool wasWaiting = waitingAuth;
     blockTelemetry();
-    Serial.println("[WS] Disconnected. Check Wi-Fi, TLS, route or credentials.");
+    if (authDenied) return;
+    if (wasOnline) netStage = "STREAM_CLOSED";
+    else if (wasWaiting) netStage = "AUTH_CLOSED";
+    else if (data && len == 23 && memcmp(data, "Header response timeout", 23) == 0)
+      netStage = "UPGRADE_TIMEOUT";
+    else if (!strcmp(netStage.load(), "UPGRADE")) netStage = "UPGRADE_FAILED";
+    reportNetwork();
   }
 }
 void sender(void *) {
+  netStage = "WIFI";
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin("Wokwi-GUEST", "", 6);
@@ -629,6 +709,7 @@ void sender(void *) {
     if (WiFi.status() != WL_CONNECTED) {
       if (started && (online || waitingAuth)) socketClient.disconnect();
       blockTelemetry();
+      netStage = "WIFI";
       if (now - attempted >= 15000) {
         attempted = now;
         WiFi.reconnect();
@@ -637,10 +718,12 @@ void sender(void *) {
       continue;
     }
     if (!clockRequested) {
+      Serial.println("[WiFi] Connected. Synchronizing clock.");
       configTime(0, 0, "pool.ntp.org", "time.google.com");
       clockRequested = true;
     }
     if (time(nullptr) < 1735689600L) {
+      netStage = "CLOCK";
       if (now - reported > 10000) {
         Serial.println("[TLS] Waiting for time sync");
         reported = now;
@@ -663,15 +746,18 @@ void sender(void *) {
       socketClient.setReconnectInterval(5000);
       socketClient.enableHeartbeat(15000, 3000, 2);
       started = true;
-      Serial.println("[WS] Opening verified TLS connection");
+      netStage = "READY";
+      Serial.printf("[WS] Target %s:443%s\n", HOST, path);
     }
-    socketClient.loop();
+    socketClient.pollLink();
     if (authDenied) {
       memset(credential, 0, sizeof(credential));
       for (;;)
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
     if (waitingAuth && millis() - authAt >= AUTH_TIMEOUT_MS) {
+      netStage = "AUTH_TIMEOUT";
+      Serial.println("[WS] AUTH_OK timeout. No telemetry sent.");
       blockTelemetry();
       socketClient.disconnect();
     }
@@ -679,10 +765,14 @@ void sender(void *) {
         xQueueReceive(txQ, &out, 0) == pdTRUE) {
       if (!socketClient.sendTXT(out.text, out.used)) {
         blockTelemetry();
+        netStage = "WRITE_FAILED";
         Serial.println("[WS] Write failed");
         socketClient.disconnect();
-      } else if (verbose)
-        Serial.println("[WS] Frame written to socket");
+      } else {
+        ++sentFrames;
+        if (sentFrames.load() == 1 || verbose)
+          Serial.println("[WS] Frame written to socket");
+      }
     }
     vTaskDelay(pdMS_TO_TICKS(10));
   }
@@ -690,6 +780,12 @@ void sender(void *) {
 void startLink(const char *key, bool old) {
   if (linkStarted || !txQ) {
     Serial.println("Restart before changing links.");
+    return;
+  }
+  if (!HOST[0] ||
+      strspn(HOST, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != strlen(HOST)) {
+    Serial.println("[DNS] Use a bare hostname in HOST, without scheme, port or path.");
+    netStage = "INVALID_HOST";
     return;
   }
   size_t n = strlen(key);
@@ -775,11 +871,15 @@ void phaseNext() {
 }
 void help() {
   Serial.println("AeroSense v2 | sensors ramp drift common gap spike pid");
-  Serial.println("Commands: phase | next | action | reset | mute | json | help");
+  Serial.println("Commands: phase | next | action | reset | mute | json | net | help");
   Serial.println("Connect once per boot: legacy <demo-token> OR v2 <demo-token>");
   Serial.println("Use disposable simulator-only keys. Do not paste production secrets.");
 }
 void command(char *s) {
+  if (!strcmp(s, "net")) {
+    reportNetwork();
+    return;
+  }
   if (!strncmp(s, "legacy ", 7)) {
     startLink(s + 7, true);
     return;
@@ -954,6 +1054,12 @@ void setup() {
 }
 void loop() {
   consoleInput();
+  // Keep status visible even if the separate networking task is blocked in connect().
+  static unsigned long lastReport = 0;
+  if (linkStarted && millis() - lastReport >= 15000) {
+    lastReport = millis();
+    reportNetwork();
+  }
   if (phaseButton.pressed()) phaseNext();
   if (modeButton.pressed()) beginRun((cabin.mode + 1) % 7, 0);
   if (actionButton.pressed()) action();

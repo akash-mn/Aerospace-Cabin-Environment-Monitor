@@ -35,15 +35,36 @@ struct DHTesp{enum {DHT22, ERROR_NONE}; int status=ERROR_NONE; int getStatus(){r
 std::string logfile;
 struct File{operator bool(){return true;}size_t size(){return logfile.size();}size_t print(const char*s){logfile+=s;return strlen(s);}void close(){}};
 struct {bool begin(int){return true;} File open(const char*,int){return {};}} SD;
-struct {void mode(int){} void setAutoReconnect(bool){}void begin(const char*,const char*,int){}int status(){return 3;}void reconnect(){}} WiFi;
+struct IPAddress {};
+struct {
+  bool dnsOK=true;
+  int hostByName(const char*,IPAddress&){return dnsOK;}
+  void mode(int){} void setAutoReconnect(bool){}void begin(const char*,const char*,int){}int status(){return 3;}void reconnect(){}} WiFi;
 enum WStype_t {WStype_CONNECTED,WStype_TEXT,WStype_DISCONNECTED,WStype_ERROR};
+enum {WSC_NOT_CONNECTED, WSC_HEADER};
 struct WebSocketsClient{
+  struct Transport {
+    int lastError(char*buf,size_t n){snprintf(buf,n,"certificate check failed");return -9984;}
+  } tls;
+  struct {
+    int status=WSC_NOT_CONNECTED;
+    void *tcp=nullptr;
+    Transport *ssl=nullptr;
+    uint16_t cCode=0;
+  } _client;
+  unsigned long _reconnectInterval=5000,_lastConnectionFail=0;
+  bool failTLS=false;
   std::string last;
   void beginSslWithBundle(const char*,uint16_t,const char*,const uint8_t*,const char*){}
   void beginSslWithBundle(const char*,uint16_t,const char*,const uint8_t*,size_t,const char*){}
   void setReconnectInterval(int){} void onEvent(void(*)(WStype_t,uint8_t*,size_t)){}
   void enableHeartbeat(int,int,int){}bool isConnected(){return true;}
-  void loop(){}void disconnect(){}bool sendTXT(char*m,size_t n=0){last=std::string(m,n?n:strlen(m));return true;}
+  void loop(){
+    if(_client.tcp) return;
+    _client.tcp=_client.ssl=&tls;
+    if(!failTLS) _client.status=WSC_HEADER;
+  }
+  void disconnect(){}bool sendTXT(char*m,size_t n=0){last=std::string(m,n?n:strlen(m));return true;}
 };
 using QueueHandle_t=void*;
 uint8_t qmem[4096]={};size_t qsize=0;bool queued=false;

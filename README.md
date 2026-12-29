@@ -79,6 +79,26 @@ In the Wokwi serial monitor use 115200 baud and LF. If the compiled setting is e
 
 `AUTH_OK` confirms authentication. `ACK 25` means sequence 25 reached PostgreSQL. `BUFFERED 25` confirms only Redis. Verify the dashboard, stop sending to test stale detection, then open Archive and inspect a stored run. A legacy sample populates only the front channel. Missing zones remain unavailable.
 
+### Troubleshoot a dashboard waiting for readings
+
+Open the browser dashboard on the local server, then use the public tunnel hostname only for the ESP32. This makes the device's connection easier to identify in tunnel logs. After starting the board, check that the printed `[WS] Target` matches your current tunnel and ends in `:443/api/aerosense/ws`. The sensor values scroll even when the device is offline.
+
+Send `net` on a line of its own in the Wokwi Serial Monitor. A `[NET]` summary also prints every 15 seconds of simulated time after the network task starts. It contains no token. Use WebSockets 2.7.2 from `firmware/libraries.txt` because the diagnostics read the library's connection state.
+
+| Serial stage | What to check |
+| --- | --- |
+| `OFFLINE` / `INVALID_HOST` | Start the link with `v2 YOUR_DEVICE_TOKEN`. For a host error, set only the DNS name in `HOST` and restart. |
+| `WIFI` / `CLOCK` | The board is waiting for Wi-Fi or time synchronization. |
+| `DNS` / `DNS_FAILED` | Verify the tunnel is running and the full hostname resolves through the Wokwi gateway. |
+| `TCP_TLS` / `TCP_TLS_FAILED` | The first means connecting. For a failure, record the numeric code and the local TLS error text. Keep certificate verification enabled. |
+| `UPGRADE` / `UPGRADE_FAILED` / `UPGRADE_TIMEOUT` | TLS connected. Check the HTTP code, target path and tunnel forwarding to the port used by `npm run local`. HTTP 0 means no status was recorded. |
+| `AUTH` / `AUTH_TIMEOUT` / `AUTH_CLOSED` / `AUTH_WRITE_FAILED` | The socket opened. Check the server and wait for `AUTH_OK` from the device session. |
+| `AUTH_REJECTED` | Check the device key on this deployment. Restart the simulation to try a corrected value. |
+| `AUTHENTICATED` / `STREAM_CLOSED` / `WRITE_FAILED` | Check whether `sent` advances in `sensors` mode. A socket write alone does not confirm delivery. |
+| `BUFFERED` / `DB_ACK` | The receiver confirmed Redis buffering or PostgreSQL storage respectively. Check the dashboard reader and server environment if the page is still empty. |
+
+The HTTP and TCP/TLS fields refer to the latest connection attempt. Frame and reply counters cover the current boot. A successful browser subscription or a separate authentication-only test does not publish a measurement.
+
 The board includes four DHT22s, a BMP180, an adjustable simulated surface, an OLED, LED, buzzer, trim servo, microSD and phase/scenario/action buttons. Type `help` for serial controls. `sensors` follows the Wokwi sliders. `ramp`, `drift`, `common`, `gap`, `spike` and `pid` exercise the firmware. Use `phase` or P in sensors mode, `next` or M to cycle modes, `action` or C to mark cooling or switch the simulated load. The servo does not move Wokwi sliders. The manual and PID modes use a two-second period. Accelerated scenarios may transmit a coarser simulated time series. Their firmware event timestamps are authoritative for that run, so rounding and sampling can yield slightly different recovery times from a manually adjusted sensor run.
 
 ## Data flow and limitations
