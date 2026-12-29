@@ -8,7 +8,7 @@ import {
   exportRange,
 } from "@/lib/server/archive";
 import { cache, db } from "@/lib/server/db";
-import { flush, pending } from "@/lib/server/storage";
+import { flush, pending, queuedBatches } from "@/lib/server/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,16 +21,15 @@ const failure = (error: string, status = 503) =>
 // check per instance so multiple viewers don't each open an Aiven connection.
 let checking: Promise<{ pending: number | null; issue?: string }> | undefined;
 async function health() {
-  await ensureArchive();
-  const { rows } = await db().query(
-    "SELECT has_table_privilege(current_user, 'aerosense_samples', 'INSERT') AS writable",
-  );
-  if (!rows[0]?.writable)
-    return { pending: null, issue: "database_permissions" };
-  if (!process.env.REDIS_URL) return { pending: null };
   let count: number | null = null;
   try {
-    count = await pending();
+    if (process.env.REDIS_URL) count = await pending().catch(() => null);
+    await ensureArchive();
+    const { rows } = await db().query(
+      "SELECT has_table_privilege(current_user, 'aerosense_samples', 'INSERT') AS writable",
+    );
+    if (!rows[0]?.writable)
+      return { pending: count, issue: "database_permissions" };
     if (count) {
       await flush();
       count = await pending();
@@ -45,7 +44,8 @@ export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const days = params.get("days");
   const range = exportRange(days);
-  if (params.size && (!range || params.size !== 1))
+  const queued = params.get("pending") === "1";
+  if (params.size && (!range || params.size !== (queued ? 2 : 1)))
     return failure("invalid_range", 400);
   if (!process.env.DATABASE_URL) return failure("database_url");
   try {
@@ -75,8 +75,10 @@ export async function GET(req: Request) {
         .catch(() => null);
       if (Number(n) > 10) return failure("retry_later", 429);
     }
-    await ensureArchive();
-    const batches = archiveBatches(range, req.signal);
+    if (!queued) await ensureArchive();
+    const batches = queued
+      ? queuedBatches(range, req.signal)
+      : archiveBatches(range, req.signal);
     let batch = await batches.next();
     if (batch.done) return new Response(null, { status: 204, headers });
     const encoder = new TextEncoder();
@@ -87,7 +89,12 @@ export async function GET(req: Request) {
       async pull(controller) {
         if (batch.done) return controller.close();
         const csv = batch.value
-          .map((point) => csvRow({ point, d: inspect(point) }, "Wokwi sensors"))
+          .map((point) =>
+            csvRow(
+              { point, d: inspect(point) },
+              queued ? "Wokwi sensors (queued only)" : "Wokwi sensors",
+            ),
+          )
           .join("");
         controller.enqueue(encoder.encode(csv));
         batch = await batches.next();
@@ -101,7 +108,10 @@ export async function GET(req: Request) {
         ...headers,
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition":
-          'attachment; filename="AeroSense-sensors-' + days + 'd.csv"',
+          'attachment; filename="AeroSense-' +
+          (queued ? "queued-" : "sensors-") +
+          days +
+          'd.csv"',
         "X-Content-Type-Options": "nosniff",
       },
     });

@@ -1,5 +1,6 @@
 import { cache, db } from "./db";
 import { archiveIssue, ensureArchive } from "./archive";
+import { isSensorReading } from "../live";
 import type { Point, RunSummary } from "../types";
 export const STREAM = "aerosense:{v2}:recent";
 const PENDING = "aerosense:{v2}:pending";
@@ -85,6 +86,34 @@ export async function writePoint(point: Point) {
 }
 export async function pending() {
   return cache().zcard(PENDING);
+}
+// An outage export is explicitly separate from the PostgreSQL archive.
+// Snapshot just the bounded ID list so concurrent flushes cannot shift pages.
+// Do not acknowledge, re-publish or remove any of these records.
+export async function* queuedBatches(
+  { start, end }: { start: number; end: number },
+  signal: AbortSignal,
+) {
+  const r = cache();
+  const ids = await r.zrangebyscore(
+    PENDING,
+    start,
+    "(" + end,
+    "LIMIT",
+    0,
+    10000,
+  );
+  for (let i = 0; i < ids.length && !signal.aborted; i += 200) {
+    const batch = await r.hmget(PAYLOADS, ...ids.slice(i, i + 200));
+    const rows: Point[] = [];
+    for (const value of batch) {
+      if (!value) continue; // Already committed during the export.
+      const point: Point = JSON.parse(value);
+      if (isSensorReading(point) && point.t >= start && point.t < end)
+        rows.push(point);
+    }
+    if (rows.length) yield rows;
+  }
 }
 export async function sessions(): Promise<RunSummary[]> {
   const { rows } = await db()

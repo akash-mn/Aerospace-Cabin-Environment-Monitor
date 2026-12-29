@@ -18,6 +18,7 @@ export function SensorArchive() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [status, setStatus] = useState("");
+  const [queued, setQueued] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,11 +32,15 @@ export function SensorArchive() {
         });
         const { error, issue, pending } = await res.json();
         if (controller.signal.aborted) return;
+        const onlyQueue = Boolean(issue && pending > 0);
+        setQueued(onlyQueue);
         if (!res.ok || issue) {
           retry = 20000;
           setStatus(
-            help[error ?? issue] ??
-              "Archive sync is delayed. Retrying automatically.",
+            (help[error ?? issue] ??
+              "Archive sync is delayed. Retrying automatically.") +
+              (onlyQueue ? " Only queued sensor readings are available." : "") +
+              (pending >= 10000 ? " The queue is full." : ""),
           );
         } else if (pending > 0) {
           retry = 10000;
@@ -59,15 +64,26 @@ export function SensorArchive() {
     };
   }, []);
 
+  useEffect(() => {
+    setResult("");
+  }, [queued]);
+
   async function download() {
     setBusy(true);
     setResult("");
     try {
-      const res = await fetch("/api/archive?days=" + days, {
-        cache: "no-store",
-      });
+      const res = await fetch(
+        "/api/archive?days=" + days + (queued ? "&pending=1" : ""),
+        {
+          cache: "no-store",
+        },
+      );
       if (res.status === 204)
-        return setResult("No sensor readings were saved in this period.");
+        return setResult(
+          queued
+            ? "No queued sensor readings in this period."
+            : "No sensor readings were saved in this period.",
+        );
       if (res.status === 429)
         return setResult("Please wait a minute before downloading again.");
       if (!res.ok || !res.headers.get("content-type")?.startsWith("text/csv"))
@@ -75,7 +91,8 @@ export function SensorArchive() {
       const file = await res.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(file);
-      a.download = "AeroSense-sensors-" + days + "d.csv";
+      a.download =
+        (queued ? "AeroSense-queued-" : "AeroSense-sensors-") + days + "d.csv";
       document.body.append(a);
       a.click();
       a.remove();
@@ -115,7 +132,12 @@ export function SensorArchive() {
               disabled={busy}
               onClick={() => void download()}
             >
-              <Download /> {busy ? "Preparing CSV…" : "Download CSV"}
+              <Download />{" "}
+              {busy
+                ? "Preparing CSV…"
+                : queued
+                  ? "Download queued CSV"
+                  : "Download CSV"}
             </button>
           </div>
         </div>

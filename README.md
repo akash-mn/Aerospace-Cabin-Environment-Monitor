@@ -13,7 +13,7 @@
 
 ## Download sensor history
 
-Open **Sensor archive** even while disconnected. Choose **Last 24 hours** or **Last 2 days** through **Last 7 days**, then **Download CSV**. Each day is a rolling 24 hours based on server receipt time. The file includes individual probe values, UTC timestamps and diagnostics from PostgreSQL. Data still queued in Redis is excluded until it syncs. This limits the public download window without deleting older database rows.
+Open **Sensor archive** even while disconnected. Choose **Last 24 hours** or **Last 2 days** through **Last 7 days**, then **Download CSV**. Each day is a rolling 24 hours based on server receipt time. The file includes individual probe values, UTC timestamps and diagnostics from PostgreSQL. Data still queued in Redis is excluded until it syncs. During a PostgreSQL outage, **Download queued CSV** provides a separate, partial export of unsynced slider readings for the selected period. Downloading leaves the queue intact. This limits the public download window without deleting older database rows.
 
 `GET /api/archive` checks PostgreSQL and retries up to 100 pending writes. `GET /api/archive?days=1` through `?days=7` stream saved sensor rows, with HTTP 204 for an empty period. Full session replays remain restricted. The separate live CSV and PDF controls cover the current chart.
 
