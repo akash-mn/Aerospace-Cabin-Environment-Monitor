@@ -1,3 +1,4 @@
+export const SERIAL_TEST_DEVICE = "serial-aerosense-01";
 export const phases = [
   "GROUND",
   "BOARD",

@@ -1,6 +1,9 @@
+import { SERIAL_TEST_DEVICE } from "../types";
 import { cache } from "./db";
 import type { Point } from "../types";
 export async function notify(point: Point) {
+  // A manually imported serial check must never page anyone.
+  if (point.board?.device === SERIAL_TEST_DEVICE) return;
   const discord = process.env.DISCORD_WEBHOOK_URL;
   const bot = process.env.TELEGRAM_BOT_TOKEN,
     chat = process.env.TELEGRAM_CHAT_ID;

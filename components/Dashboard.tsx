@@ -1,5 +1,6 @@
 "use client";
 
+import { SERIAL_TEST_DEVICE } from "@/lib/types";
 import {
   CircleCheck,
   Droplets,
@@ -48,7 +49,8 @@ export default function Dashboard() {
   );
   const latest = readings.at(-1);
   const status = a ? describe(a) : null;
-  const connected = !!a && state === "Connected";
+  const serialTest = a?.p.board?.device === SERIAL_TEST_DEVICE;
+  const connected = !!a && !serialTest && state === "Connected";
   const stale = !!a && !connected;
   const cause = a && status?.alert ? a.p.session + ":" + status.code : "";
   useEffect(() => {
@@ -144,9 +146,11 @@ export default function Dashboard() {
           <h1 className="mt-2 max-w-3xl text-[28px] leading-[1.05] tracking-tight text-white sm:text-5xl">
             {!status
               ? "Waiting for the first reading"
-              : stale
-                ? "No new cabin readings"
-                : status.title}
+              : serialTest
+                ? "Wokwi serial test"
+                : stale
+                  ? "No new cabin readings"
+                  : status.title}
           </h1>
           {status && !stale && (
             <div
@@ -162,7 +166,9 @@ export default function Dashboard() {
           )}
           {stale && (
             <p role="status" className="mt-3 text-sm text-amber-100">
-              Showing the last readings. Forecasts and alarms are paused.
+              {serialTest
+                ? "Manual sample received. Waiting for a live ESP32 connection."
+                : "Showing the last readings. Forecasts and alarms are paused."}
             </p>
           )}
           {pending > 0 && (
@@ -377,9 +383,14 @@ export default function Dashboard() {
                   Data source
                 </h2>
                 <p className="mt-1 text-sm text-white/60">
-                  {stale ? "Last received" : "Live"} · Wokwi WebSocket ·{" "}
-                  {a.p.board?.device ?? "ESP32"} · {deviceMode(a)}. Charts show
-                  the last {readings.length} samples.{" "}
+                  {serialTest
+                    ? "Manual serial test"
+                    : stale
+                      ? "Last received"
+                      : "Live"}{" "}
+                  · Wokwi WebSocket · {a.p.board?.device ?? "ESP32"} ·{" "}
+                  {deviceMode(a)}. Charts show the last {readings.length}{" "}
+                  samples.{" "}
                   {config?.archive
                     ? "PostgreSQL archive configured."
                     : "Redis only."}

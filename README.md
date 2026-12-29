@@ -102,6 +102,30 @@ In the Wokwi serial monitor use 115200 baud and LF. If the compiled setting is e
 
 `AUTH_OK` confirms authentication. `ACK 25` means sequence 25 reached PostgreSQL. `BUFFERED 25` confirms only Redis. Verify the dashboard, stop sending to test stale detection, then open **Browse recorded runs** locally and inspect a stored run. A legacy sample populates only the front channel. Missing zones remain unavailable.
 
+### Check a failing ESP32 connection without generating readings
+
+Keep the local server and tunnel running. From another PowerShell terminal in the project, replace the example hostname with the current Quick Tunnel host.
+
+~~~powershell
+npm run check:wokwi -- your-host.trycloudflare.com
+~~~
+
+The first check subscribes to the loopback WebSocket. The second authenticates a separate local client with `AERO_DEVICE_TOKEN` and closes without sending a measurement. The third subscribes from the PC through the public WSS URL, without sending any credentials. Omit the hostname to test localhost alone. An empty snapshot is a successful subscription. The **Device authenticated** log from this check belongs to the PC. A live ESP32 connection still needs its own `[WS] AUTH_OK` and an increasing `sent` count in Wokwi.
+
+- A local dashboard failure points to the server, socket path or Redis. Run the production build with `npm run local`.
+- For a local device rejection, check for a shell variable overriding the file and verify the separate v2 device key. Restart the server after key changes.
+- For a tunnel failure with local checks passing, confirm the tunnel forwards to the correct port and still uses the same hostname.
+- If all checks pass and the device logs `TCP_TLS_FAILED` with `-29312` and `http=0`, the TLS connection ended before the WebSocket upgrade. The code alone cannot identify which peer or intermediary closed it. Keep certificate verification enabled. For a slow simulation, keep Wokwi in the foreground, close other heavy tabs and retry. Use the Wi-Fi icon to [download a PCAP](https://docs.wokwi.com/guides/esp32-wifi#viewing-wifi-traffic-with-wireshark) if needed. Inspect handshake timing locally and avoid sharing unredacted captures.
+
+### Test one reading from the Wokwi web Serial Monitor
+
+Use a local test instance with loopback stores. Keep the dashboard open at [127.0.0.1](http://127.0.0.1:3000) before sending. If you want to keep the sample on this computer, stop the public tunnel first. The sample reaches the ordinary dashboard feed and is archived separately under `serial-aerosense-01` if PostgreSQL is configured.
+
+1. In Wokwi, leave `websocketToken` empty for this test and run the board. Enter `sensors` and then `json` on separate lines in the Serial Monitor. The sketch can print full frames offline.
+2. In another PowerShell terminal run `npm run test:serial`. Copy **one** fresh, complete JSON line starting with `{"type":"telemetry"` from the monitor, paste it at the command's prompt and press Enter. Do not paste a key or a whole project. A short `[sensors ...]` summary lacks the fields required by the receiver.
+3. Check for `ACK` or `BUFFERED` and the **Wokwi serial test** label. Only the device ID is changed. No test readings are synthesized. A duplicate sequence in the same run may be suppressed. To test another slider change, run the command again with a new reading.
+4. This is a manual check. The CLI uses the v2 key from the local server environment and transmits only after authentication. The dashboard keeps **Disconnected** for manual input and suppresses live alarms and notifications. The next fresh direct device transmission restores normal operation.
+
 ### Troubleshoot a dashboard waiting for readings
 
 Open the browser dashboard on the local server, then use the public tunnel hostname only for the ESP32. This makes the device's connection easier to identify in tunnel logs. After starting the board, check that the printed `[WS] Target` matches your current tunnel and ends in `:443/api/aerosense/ws`. The sensor values scroll even when the device is offline.
