@@ -73,6 +73,70 @@ test("production v2 publishes each button mode and clears only on close", async 
   assert.deepEqual(live, [...cycle, "clear"]);
 });
 
+test("a delayed v2 batch survives a phase change without allowing sustained flooding", async (t) => {
+  const shared = globalThis as typeof globalThis & { aeroCache?: unknown };
+  const original = shared.aeroCache;
+  const env = process.env;
+  const token = "q".repeat(40);
+  const replies: string[] = [],
+    closes: number[] = [];
+  const socket = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN,
+    send: (reply: string) => replies.push(reply),
+    close: (code: number) => closes.push(code),
+  });
+  t.after(() => {
+    socket.emit("close", 1000);
+    process.env = env;
+    if (original === undefined) delete shared.aeroCache;
+    else shared.aeroCache = original;
+  });
+  let now = 100000;
+  t.mock.method(Date, "now", () => now);
+  process.env = {
+    NODE_ENV: "test",
+    REDIS_URL: "redis://127.0.0.1",
+    AERO_DEVICE_TOKEN: token,
+  };
+  shared.aeroCache = {
+    async eval() {
+      return 1;
+    },
+  };
+  registerTelemetrySocket(socket as unknown as WebSocket, 2);
+  socket.emit("message", JSON.stringify({ type: "auth", token }), false);
+  const send = (seq: number) =>
+    socket.emit(
+      "message",
+      JSON.stringify({
+        ...sample,
+        seq,
+        mode: "sensors",
+        run: seq < 3 ? 1 : 2,
+        phase: seq < 3 ? "GROUND" : "BOARD",
+      }),
+      false,
+    );
+  send(1);
+  await setImmediate();
+  now += 6000;
+  for (let seq = 2; seq <= 5; seq++) send(seq);
+  await setImmediate();
+  assert.deepEqual(closes, []);
+  assert.deepEqual(replies, [
+    "AUTH_OK",
+    ...[1, 2, 3, 4, 5].map((n) => "BUFFERED " + n),
+  ]);
+  now += 500;
+  send(6);
+  await setImmediate();
+  assert.equal(replies.at(-1), "BUFFERED 6");
+  now += 499;
+  send(7);
+  assert.deepEqual(closes, [1008]);
+  assert.equal(replies.length, 7);
+});
+
 test("live snapshot includes at most one fresh reading", () => {
   const now = 100000;
   const point = (age: number, run = 1) =>

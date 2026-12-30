@@ -17,6 +17,8 @@ import {
 import { SERIAL_TEST_DEVICE, type Point } from "./types";
 
 type Feed = "compact" | "full";
+const FRAME_INTERVAL_MS = 500;
+const MAX_IN_FLIGHT = 4;
 const clients = new Map<WebSocket, Feed>();
 const legacy = (p: Point) => (p.probes[0] ? { t: p.t, ...p.probes[0] } : null);
 function send(ws: WebSocket, payload: unknown) {
@@ -236,12 +238,14 @@ export function registerTelemetrySocket(
       return;
     }
     const now = Date.now();
-    // Allow two v2 frames to arrive together after gateway jitter. Keep
-    // the sustained two-per-second limit and the in-flight bound.
+    // Wokwi can release several scheduled samples together after a pause.
+    // Allow one bounded batch while charging every frame against the same
+    // two-per-second budget. Legacy senders still have no burst allowance.
+    const burstMs = version === 2 ? (MAX_IN_FLIGHT - 1) * FRAME_INTERVAL_MS : 0;
     if (
       role !== "device" ||
-      nextFrameAt > now + (version === 2 ? 500 : 0) ||
-      inFlight >= 4
+      nextFrameAt > now + burstMs ||
+      inFlight >= MAX_IN_FLIGHT
     ) {
       ws.close(1008, "Device rate or role");
       return;
@@ -252,7 +256,7 @@ export function registerTelemetrySocket(
       return;
     }
     const first = last === 0;
-    nextFrameAt = Math.max(now, nextFrameAt) + 500;
+    nextFrameAt = Math.max(now, nextFrameAt) + FRAME_INTERVAL_MS;
     // A one-shot loopback serial test intentionally closes after its ACK.
     serialTest = allowLabFrames && p.board?.device === SERIAL_TEST_DEVICE;
     last = now;

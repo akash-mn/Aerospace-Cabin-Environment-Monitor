@@ -5,7 +5,7 @@
 ## Connect the four-probe board
 
 1. Deploy `review/aerosense-live` with the [Aiven and Redis settings](#aiven-postgresql-and-redis) and a new, simulator-only `AERO_DEVICE_TOKEN`. The device must be able to open the deployed WebSocket without an interactive sign-in. No local server or tunnel is needed for Zeta.
-2. In Wokwi, use an Arduino ESP32 project with [sketch.ino](firmware/sketch.ino), [diagram.json](firmware/diagram.json) and [libraries.txt](firmware/libraries.txt). The sketch points directly to the Zeta host on port 443 at `/api/aerosense/ws`.
+2. Open the [AeroSense ESP32 template in Wokwi](https://wokwi.com/projects/484807065857441793). It contains [sketch.ino](firmware/sketch.ino), [diagram.json](firmware/diagram.json) and [libraries.txt](firmware/libraries.txt) and points directly to Zeta on port 443 at `/api/aerosense/ws`. This project is public. Anyone can run the board offline. Never save a credential in the template.
 3. For automatic startup, set `websocketToken` in **your private copy only** to the same new device key. Keep it out of Git, public projects and screenshots. For a shared project, leave the field empty and send `v2 YOUR_DEVICE_TOKEN` once per boot via a private Serial Monitor session. Never enter the device key on the dashboard.
 4. Click **Start Simulation**. The board starts in `sensors` mode, joins Wi-Fi, synchronizes time, opens verified TLS and waits for `AUTH_OK`. The first current sample then turns the top-left badge **Connected**. The dashboard opens without a reader token.
 5. Adjust any DHT22 slider. Sampling takes place every two **simulated** seconds. Changes arrive on the next capture plus network delay. A slow Wokwi simulation stretches wall-clock time. Select the corresponding channel to see its gauges. The board's P button updates the flight phase.
@@ -22,6 +22,10 @@
 The buttons never request a socket close. On the next capture a new phase or mode starts a fresh chart on the same connection. Probe disagreement or missing rear data can make a measurement unavailable while the board stays connected. Each accelerated test sends its final 20:00 sample, then returns to the sliders at the next capture. Trim control continues until you change modes. Send `sensors` in the Serial Monitor to return directly to the sliders. Public **Sensor archive** CSVs exclude tests.
 
 For a quick check, start Wokwi and wait for `AUTH_OK`. Change a slider, press P, then press M once per sample through all seven modes. Try C twice in Trim control. The badge should stay connected, the load should switch each time and the final mode should show the current DHT22 values. Stop the simulation and confirm the live display clears.
+
+To check a longer demo, run past five minutes and enter `net` in the Serial Monitor. The deployed WebSocket route has a 300-second lifetime. The device and browser reconnect independently. Verify that the sent counter continues rising and that the current phase and mode survive reconnection. The receiver accepts up to four delayed v2 readings together, with a sustained limit of two per second. The live view follows the newest sample.
+
+For archive readiness, check [archive health](https://aerospace-cabin-environment-monitor-zeta.vercel.app/api/archive). If it returns `ca_required`, add the Aiven project's CA certificate as `AIVEN_CA_CERT` in the Vercel environment serving Zeta and redeploy. Look for `DB ACK` in Wokwi and a pending count that drains to zero. `BUFFERED` confirms Redis received a sample while database confirmation is pending.
 
 ## Download sensor history
 
