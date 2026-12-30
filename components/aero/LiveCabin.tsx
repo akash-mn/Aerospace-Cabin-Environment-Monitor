@@ -1,6 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Activity, ChevronDown } from "lucide-react";
 import type { Analysis } from "@/lib/analysis";
 import { modeNames, phaseNames, clock, type Zone } from "@/lib/types";
@@ -43,13 +43,17 @@ export function LiveCabin({ a, stale, channel, select, copilot }: Props) {
     b = p.board;
   const [open, setOpen] = useState(false);
   const zone: Zone = channel === 0 ? 0 : channel === 1 ? 1 : 2;
+  const selectZone = useCallback(
+    (z: Zone) => select(z === 2 && channel === 3 ? 3 : z),
+    [channel, select],
+  );
   return (
     <div className="aero mt-4">
       <Twin
         temps={d.values.map((v) => degree(v?.temp, false))}
         tones={stale ? ["unknown", "unknown", "unknown"] : a.tones}
         active={zone}
-        select={(z) => select(z === 2 && channel === 3 ? 3 : z)}
+        select={selectZone}
       />
       <div className="mt-3 grid grid-cols-1 gap-3 sm:mt-4 sm:gap-4 lg:grid-cols-2">
         <Sensors a={a} f={false} />

@@ -30,6 +30,7 @@ import {
   Minus,
   Plus,
 } from "lucide-react";
+import { deferContextLoss } from "./release";
 import { buildAirframe, centers } from "./aircraft";
 import { colors, type Tone } from "@/lib/analysis";
 import { zones, names, type Zone, clamp } from "@/lib/types";
@@ -40,7 +41,7 @@ type Props = {
   select: (z: Zone) => void;
   active: Zone;
 };
-type SceneProps = Props & {
+type SceneProps = Omit<Props, "temps"> & {
   top: boolean;
   zoom: number;
   reset: number;
@@ -265,6 +266,52 @@ export default function Twin(props: Props) {
     [reset, setReset] = useState(0);
   const anchors = useRef<(HTMLDivElement | null)[]>([]);
   const viewport = useRef<HTMLDivElement>(null);
+  // Temperature labels live in the DOM. Only zone colours, selection and
+  // camera controls require new scene props, even on slow software WebGL.
+  const {
+    active,
+    select,
+    tones: [front, mid, rear],
+  } = props;
+  const scene = useMemo(
+    () => (
+      <Canvas
+        orthographic
+        camera={{
+          position: [-7.8, 13.1, 24],
+          near: 0.1,
+          far: 90,
+          zoom: 20,
+        }}
+        dpr={[1, 1.65]}
+        gl={{
+          alpha: true,
+          antialias: true,
+          powerPreference: "low-power",
+        }}
+        frameloop="demand"
+        onCreated={({ gl }) => {
+          deferContextLoss(gl);
+          gl.domElement.addEventListener(
+            "webglcontextlost",
+            () => setFlat(true),
+            { once: true },
+          );
+        }}
+      >
+        <Aircraft
+          active={active}
+          select={select}
+          tones={[front, mid, rear]}
+          reset={reset}
+          anchors={anchors}
+          zoom={zoom}
+          top={top}
+        />
+      </Canvas>
+    ),
+    [active, select, front, mid, rear, reset, zoom, top],
+  );
   useEffect(() => {
     const close = (e: KeyboardEvent) => {
       if (e.key === "Escape") setWide(false);
@@ -310,37 +357,7 @@ export default function Twin(props: Props) {
           <Plan {...props} zoom={zoom} />
         ) : (
           <Boundary failed={() => setFlat(true)}>
-            <Canvas
-              orthographic
-              camera={{
-                position: [-7.8, 13.1, 24],
-                near: 0.1,
-                far: 90,
-                zoom: 20,
-              }}
-              dpr={[1, 1.65]}
-              gl={{
-                alpha: true,
-                antialias: true,
-                powerPreference: "low-power",
-              }}
-              frameloop="demand"
-              onCreated={({ gl }) => {
-                gl.domElement.addEventListener(
-                  "webglcontextlost",
-                  () => setFlat(true),
-                  { once: true },
-                );
-              }}
-            >
-              <Aircraft
-                {...props}
-                reset={reset}
-                anchors={anchors}
-                zoom={zoom}
-                top={top}
-              />
-            </Canvas>
+            {scene}
           </Boundary>
         )}
         {!flat &&
