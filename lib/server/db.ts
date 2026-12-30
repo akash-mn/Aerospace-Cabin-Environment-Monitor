@@ -1,5 +1,6 @@
 import { Pool, type PoolConfig } from "pg";
 import Redis from "ioredis";
+import { bundledCA } from "./aiven";
 const globalStore = globalThis as typeof globalThis & {
   aeroPool?: Pool;
   aeroCache?: Redis;
@@ -17,7 +18,9 @@ export function pgConfig(
   if (!["postgresql:", "postgres:"].includes(u.protocol))
     throw new Error("PostgreSQL URL required");
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-  // Ignore URI SSL overrides. The Aiven CA is provided separately for full verification.
+  // An explicit operator CA wins, including during certificate rotation.
+  // Never let the service URI override verification or choose a CA file.
+  ca ||= bundledCA(u.hostname);
   const options: PoolConfig = {
     host: u.hostname.replace(/[\[\]]/g, ""),
     port: Number(u.port || 5432),
@@ -38,7 +41,7 @@ export function pgConfig(
             ...(ca ? { ca } : {}),
           },
   };
-  if (!local && u.hostname.endsWith(".aivencloud.com") && !ca)
+  if (!local && u.hostname.toLowerCase().endsWith(".aivencloud.com") && !ca)
     throw new Error("Missing AIVEN_CA_CERT");
   return options;
 }

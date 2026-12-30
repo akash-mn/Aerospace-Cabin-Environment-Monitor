@@ -1,0 +1,34 @@
+// Public project CA from Aiven. Scope it to the Zeta service only.
+// Keep the PEM in the server bundle so both WebSocket and HTTP functions
+// can use it without depending on filesystem tracing or a working directory.
+const projectCA = `-----BEGIN CERTIFICATE-----
+MIIERDCCAqygAwIBAgIUT8e38Z4DE+wJwH5e2EO8kgSl0dQwDQYJKoZIhvcNAQEM
+BQAwOjE4MDYGA1UEAwwvY2QxMTQxZjItMTdlMy00ZTFjLWIyMGEtM2Q0ZDAxODRj
+MGNiIFByb2plY3QgQ0EwHhcNMjYxMjI5MTAyMzQ4WhcNMzYxMjI2MTAyMzQ4WjA6
+MTgwNgYDVQQDDC9jZDExNDFmMi0xN2UzLTRlMWMtYjIwYS0zZDRkMDE4NGMwY2Ig
+UHJvamVjdCBDQTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALOmEiyi
+cRbv+J4or8LmS0jeT4jl0h/3mbc471R3XtT0Tu4jyJkYOmdYpOkbZcrkkKDxy6XC
+Yq1EnI1bCaELnIyJLIIuAtgxBmi54XMVneSwHk/nEfVsdjDFyJjZIdC4qNBgwrup
+6MJuEbDe+YXvqoyNB11z5v7IPTipWKjd4VMKPOTBzMBFPx4mLhbRcGT0rYdyBKQs
+Y1vyMC4NHJqES2j9jkMbH6ffp0b5abD+rBiYK0ZjBOVPJXxMPHtsIhcEYWPAX4m6
+k2V8xDV81khnEQHYW+HQgkGiwsh0VflTPtkB4c3HczA63uAskOreWSv7Q540k4Df
+3xXa5wFPvULB3FAS67Vj7cbka7onOzC9qDjRV6Z3w9PrpWxOGpkNX1NifeYgBNd5
+Ctc44Yzc/bNQBWQPWUwz84zqeygUmBAbCz/DEKQ2UlIeGsTjbUu8LMHfcd6pw4J9
+bOhXDElL+v1b7WKb9QmjxobfvVV/koRQLJEG6qdhb+iUKc7sMPSdBZWZdwIDAQAB
+o0IwQDAdBgNVHQ4EFgQUqfhXFYNX5bUhgZfP0Q0ClzS+Xs4wEgYDVR0TAQH/BAgw
+BgEB/wIBADALBgNVHQ8EBAMCAQYwDQYJKoZIhvcNAQEMBQADggGBABYLYyIECEDX
+t/d+2XFjCcEDj2yRT3DUa9E41ZppmVJGLYe+2Q4vuFFZJZ5I/Mik4HTJkxMDYE1F
+ttRAAkqPnovWJRm1Z4gVFDjRKwzUj1iFJwBkJ5Zdi60sZg6pG5eIBBRO1c6rK9Lx
+hRIqFFObnCCATBLysdm28PGWOMNvdJpcn8jJAOxejSk5broz9dvOqMPd7wIn0zH3
+BdWxv3hhsNdhmpx9dAjyewNGeJR0/X9B3Ow9tUJGYRkaD4Av3a26JNktfaT+AAhK
+BQvvRGtrOokzrbi7l9+32BQ0n2i/1tQTX0WbJz00FtwkQmNQQrTndFh3tSZz7ecv
+DuPkkKvr3W3yPwAUBTcXmYh24+RJ9cjmsuTqLyAgH0IjjC2c9PiupKqaORro+1gX
+KAWmWycFZese87wo6g2JFc3rFjSun65swWRlPvtjUzPoCHeJ6MeLHQZZcW1snvfp
+LoIsvKjNEkRHrj4CTxWKHQ3McNw6trlZ3y+LwFhpfOTAAbv2fWekmw==
+-----END CERTIFICATE-----`;
+
+export function bundledCA(host: string) {
+  return host.toLowerCase() === "pg-23f61bc6-hhh127854-92e9.g.aivencloud.com"
+    ? projectCA
+    : undefined;
+}

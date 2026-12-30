@@ -3,6 +3,7 @@ import {
   sample as channelReading,
 } from "../lib/cabin";
 import { test } from "node:test";
+import { X509Certificate } from "node:crypto";
 import assert from "node:assert/strict";
 import { analyze, inspect } from "../lib/analysis";
 import { initial, simulate } from "./simulation";
@@ -131,6 +132,28 @@ test("remote PG enforces TLS verification even if the URI includes SSL overrides
   assert.deepEqual(cfg.ssl, { rejectUnauthorized: true, ca: "a\nb" });
   assert.equal(cfg.password, "p@ss");
   assert.equal(cfg.port, 20213);
+});
+test("only Zeta can use the bundled public Aiven CA, with explicit rotation", () => {
+  const host = "pg-23f61bc6-hhh127854-92e9.g.aivencloud.com";
+  const url = (name: string) =>
+    `postgres://test@${name}:16906/defaultdb?sslmode=disable`;
+  const { ssl } = pgConfig(url(host), "  ");
+  assert(ssl && typeof ssl === "object" && typeof ssl.ca === "string");
+  assert.equal(ssl.rejectUnauthorized, true);
+  const ca = new X509Certificate(ssl.ca);
+  assert(ca.ca && ca.verify(ca.publicKey));
+  assert.equal(
+    ca.fingerprint256,
+    "02:21:C7:68:FE:21:E4:E0:D3:7A:82:FB:45:EF:06:B7:76:67:9D:E0:36:52:DC:E0:8D:9A:C8:B3:0E:79:44:D2",
+  );
+  assert.deepEqual(pgConfig(url(host), "replacement").ssl, {
+    ca: "replacement",
+    rejectUnauthorized: true,
+  });
+  assert.throws(() => pgConfig(url("other-" + host), ""), /AIVEN_CA_CERT/);
+  assert.deepEqual(pgConfig(url(host + ".example.org"), "").ssl, {
+    rejectUnauthorized: true,
+  });
 });
 test("different token roles, no implicit read from device secrets", () => {
   const write = "w".repeat(40),
